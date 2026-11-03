@@ -272,7 +272,8 @@ button.action-btn:disabled { color: #2e7d32; cursor: default; }
 }
 .access-badge.open, .access-badge.oa { color: #1565c0; background: #e8f0fe; }
 .access-badge.restricted { color: #a13f1a; background: #fdf0e5; }
-.access-badge.publisher { color: #6a4b00; background: #fdf3d0; }
+.access-badge.free_to_read { color: #6a4b00; background: #fdf3d0; }
+.access-badge.no_derivatives { color: #2e5d34; background: #e6f4e7; }
 /* Detail sections (table detail row and cards) */
 .detail-sections { display: flex; flex-direction: column; gap: 10px; }
 .detail-toggles { display: flex; flex-wrap: wrap; gap: 4px 18px; }

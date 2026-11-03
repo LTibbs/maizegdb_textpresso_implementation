@@ -53,6 +53,7 @@
   let selectedCategories = [];      // full match objects from /api/category_search, one per chip
   let lastResults = [];             // raw docs from the last successful search
   let lastQueryBody = null;         // the request body used, for "Load more"
+  let lastSearchedCount = 0;        // results before the access filter, for "Load more"
   let lastCategoryDesc = "";        // readable categories of the last search, for the summary
   let lastScopeDesc = "";           // e.g. "in the abstract" when the search was limited to one section
   let viewMode = "table";           // "table" | "cards"
@@ -191,6 +192,14 @@
     const allBox = $("corpusAll");
     if (!allBox || allBox.checked) return null; // omit -> backend defaults to all
     return Array.from(document.querySelectorAll(".corpus-item:checked")).map((cb) => cb.value);
+  }
+
+  // Access levels to keep (see ACCESS below). All checked -> omit, which the
+  // backend reads as no filter.
+  function selectedAccess() {
+    const items = Array.from(document.querySelectorAll(".access-item"));
+    const checked = items.filter((cb) => cb.checked).map((cb) => cb.value);
+    return checked.length === items.length ? null : checked;
   }
 
   // ---------------------------------------------------------------------
@@ -460,6 +469,7 @@
       keywords: els.keywords.value.trim() || null,
       search_in: els.searchIn.value,
       corpora: selectedCorpora(),
+      access: selectedAccess(),
       count: count,
       exclude_keywords: els.excludeKeywords.value.trim() || null,
       author: els.author.value.trim() || null,
@@ -506,6 +516,10 @@
   els.form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!(await resolvePendingCategory())) return;
+    if (selectedAccess() && !selectedAccess().length) {
+      showStatus("Tick at least one access level.");
+      return;
+    }
     startNewSearch();
   });
 
@@ -553,6 +567,9 @@
         body: JSON.stringify(body),
       });
       lastResults = data.results || [];
+      // Papers the search returned before the access filter, so "Load more"
+      // still appears when the filter hid most of a full page.
+      lastSearchedCount = data.searched_count ?? lastResults.length;
       renderResults(lastResults, body.keywords || "");
       // Caveats from the backend, e.g. that only the top N papers could be checked.
       const notes = data.notes || [];
@@ -751,9 +768,10 @@
       + (lastCategoryDesc ? ` with ${escapeHtml(lastCategoryDesc)}` : "")
       + (lastScopeDesc ? ` ${escapeHtml(lastScopeDesc)}` : "");
 
+    const more = lastSearchedCount >= (lastQueryBody.count || 50) && (lastQueryBody.count || 50) < MAX_RESULTS;
     if (!results.length) {
       els.resultsList.innerHTML = `<div class="empty-state">No results. Try broadening your search or removing filters.</div>`;
-      els.loadMoreRow.hidden = true;
+      els.loadMoreRow.hidden = !more;
       return;
     }
 
@@ -764,25 +782,30 @@
     else renderCards(ordered, keywords);
     updateExpandButtons();
 
-    els.loadMoreRow.hidden = results.length < (lastQueryBody.count || 50);
+    els.loadMoreRow.hidden = !more;
   }
 
   // ---------------------------------------------------------------------
   // Column sorting (client-side, over the results already loaded)
   // ---------------------------------------------------------------------
 
-  // Access level from the backend (see _access_level() in backend/main.py):
-  // "open" (gold/green/hybrid), "publisher" (bronze: free to read at the
-  // publisher but no reuse licence, so not republished here), "restricted".
+  // Access level from the backend, decided by the paper's reuse licence (see
+  // textpresso_classifiers/access_policy.py): "open" (CC BY / BY-NC / BY-SA /
+  // CC0), "no_derivatives" (CC BY-ND / BY-NC-ND: sentences, no annotated
+  // viewer), "free_to_read" (open access with no reuse licence) and
+  // "restricted" (closed). The last two get the abstract's matching sentences
+  // plus one short excerpt from the body.
   const ACCESS = {
-    open: { label: "Open access", rank: 2,
+    open: { label: "Open access", rank: 3,
       tip: "Openly licensed: full matched sentences, and the annotated full text where available." },
-    publisher: { label: "Free at publisher", rank: 1,
-      tip: "Free to read on the publisher's site, but not licensed for reuse, so the full text isn't shown here." },
+    no_derivatives: { label: "Open (no derivatives)", rank: 2,
+      tip: "Open access under a NoDerivatives licence: matched sentences are shown, but not the annotated full text." },
+    free_to_read: { label: "Free to read", rank: 1,
+      tip: "Free to read on the publisher's or a repository's site, but not licensed for reuse: only abstract sentences and a short excerpt are shown here." },
     restricted: { label: "Restricted", rank: 0,
-      tip: "Not open access: only the top few matching sentences are shown." },
+      tip: "Not open access: only abstract sentences and a short excerpt are shown." },
   };
-  const accessLevel = (doc) => (ACCESS[doc.access] ? doc.access : (doc.open_access === false ? "restricted" : "open"));
+  const accessLevel = (doc) => (ACCESS[doc.access] ? doc.access : "restricted");
 
   function accessBadge(doc) {
     const level = accessLevel(doc);
@@ -1000,9 +1023,11 @@
     const sentences = doc.matched_sentences || [];
     if (sentences.length) {
       const total = doc.matched_sentence_count ?? sentences.length;
-      const restrictedNote = (accessLevel(doc) === "restricted" && total > sentences.length)
-        ? `<div class="restricted-note">Showing the top ${sentences.length} of ${total} matching
-             sentences. Full text is available for open-access papers (sign-in for others is not yet supported).</div>`
+      const limited = accessLevel(doc) === "restricted" || accessLevel(doc) === "free_to_read";
+      const restrictedNote = limited
+        ? `<div class="restricted-note">This paper isn't licensed for reuse, so only matching
+             abstract sentences and one short excerpt${total ? ` (of ${total} matching sentences)` : ""}
+             are shown. Read the full text on the publisher's site.</div>`
         : "";
       wrap.querySelector(".sentences-panel").innerHTML =
         sentences.map((s) => `<div class="sentence">${highlightTerms(s.trim(), keywords)}</div>`).join("") + restrictedNote;

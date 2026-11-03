@@ -9,8 +9,11 @@
 
 One row per corpus paper (the accession directories under --tpcas-dir, or the
 lines of --accession-file): doi (accession form), Unpaywall oa_status, Europe
-PMC epmc_license, and which file the row came from. The GUI's
-_access_level() turns those into open / publisher / restricted.
+PMC epmc_license, and which file the row came from. Then run
+bin/fetch_licenses.py, which adds a license column from Unpaywall, Crossref
+and PMC JATS for papers Europe PMC has no licence for, and
+bin/build_oa_manifest.py for the API. textpresso_classifiers/access_policy.py
+turns status + licence into open / no_derivatives / free_to_read / restricted.
 
 The pipeline's download_manifest.csv is the source: it carries epmc_license,
 which upgrades papers Unpaywall calls bronze but that are CC-licensed. Papers
@@ -19,9 +22,12 @@ licence); papers in neither are written with empty values and show as
 restricted. Where the manifest has several rows for one DOI the last wins, as
 it did when the GUI read the manifest directly. Rebuild after a corpus refresh.
 """
-import argparse, collections, csv, os, sys
+import argparse, collections, csv, importlib.util, os, sys
 
-OPEN_STATUSES = {"gold", "green", "hybrid"}
+_spec = importlib.util.spec_from_file_location("access_policy", os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "textpresso_classifiers", "access_policy.py"))
+policy = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(policy)
 
 
 def key(doi):
@@ -31,13 +37,6 @@ def key(doi):
 def read_csv(path):
     with open(path, encoding="utf-8", errors="replace", newline="") as f:
         return list(csv.DictReader(f))
-
-
-def level(status, licence):
-    """Mirror of _access_level() in textpresso_gui/backend/main.py, for the summary."""
-    if status in OPEN_STATUSES or licence.startswith("cc"):
-        return "open"
-    return "publisher" if status == "bronze" else "restricted"
 
 
 def main():
@@ -78,12 +77,12 @@ def main():
             status, licence = (status or "").strip().lower(), (licence or "").strip().lower()
             w.writerow([acc, status, licence, source])
             counts[source] += 1
-            counts[level(status, licence)] += 1
+            counts[policy.access_level(status, licence)] += 1
 
     print(f"{len(accessions)} papers -> {args.out}", file=sys.stderr)
     print("  source: " + ", ".join(f"{s} {counts[s]}" for s in ("download_manifest", "papers_csv", "none")),
           file=sys.stderr)
-    print("  access: " + ", ".join(f"{s} {counts[s]}" for s in ("open", "publisher", "restricted")),
+    print("  access: " + ", ".join(f"{s} {counts[s]}" for s in policy.LEVELS) + " (before fetch_licenses.py)",
           file=sys.stderr)
 
 

@@ -6367,3 +6367,83 @@ the session.
   `10.1073_pnas.2422647122`, mostly supplement panels pdf2txtimg split up).
   PDF-built papers have the same; a size floor in staging would hide them.
 - Vector-only figures still have no raster image to show.
+
+## Update log — 2026-11-03: access decided by licence; API gating manifest; Access filter in the GUI
+
+**The rule, the licence sources, the counts and the publisher terms are in
+[`docs/ACCESS_POLICY.md`](ACCESS_POLICY.md).** In short: a paper's licence,
+not its OA status, decides what we show. Four levels (`open`,
+`no_derivatives`, `free_to_read`, `restricted`); only CC BY / BY-SA / BY-NC /
+BY-NC-SA / CC0 / public domain papers (1,499 of 3,299) get the annotated
+full-text viewer and full sentences. The rest get the matching abstract
+sentences plus one excerpt of at most 200 characters, Elsevier's TDM limit.
+No-derivatives papers (271) get sentences but no viewer. The 1,529 papers with
+no licence in any source are treated as not republishable.
+
+### What changed, beyond the policy doc
+
+- **New code (this repo):** `textpresso_classifiers/access_policy.py` (the
+  one rule; GUI, access table and manifest all call it),
+  `bin/fetch_licenses.py` (adds `license`, `license_source` to the access
+  CSV), `bin/build_oa_manifest.py` (writes the API manifest),
+  `tests/test_access_policy.py` (16 tests). `bin/build_access_csv.py` now uses
+  the shared rule.
+- **API (`agr_textpresso`):** `textpressoapi/main.cpp` and `access_control.h`
+  cut the one matched sentence a key-less caller gets for a non-open paper to
+  a 200-byte window around the keyword. Defaults changed from 3 sentences to
+  1, plus a new `--max-anon-snippet-chars 200`. Compiled with `-fsyntax-only`
+  against the Textpresso image's libraries; the full build happens at deploy.
+- **The manifest** (`agr_textpresso/.data/open_access_manifest.tsv`, untracked,
+  1,499 papers `open`, `@default closed`) lists only reusable licences. ND
+  papers are closed there because `/annotate` *is* the annotated full text.
+  New papers are closed until they are in the access table.
+- **GUI:** four access badges; the "only abstract sentences and one short
+  excerpt" note; the backend sends `TPC_API_KEY`, because once the API gates,
+  a key-less GUI gets only the API's limited data. New **Access** checkboxes
+  next to Corpora under Advanced filter results by level. The filter runs on
+  the results (Lucene knows nothing of licences), so a page can be short;
+  "Load more" still appears, and a note says how many papers were hidden.
+- **Bug found on the way:** accessions replace every `/` with `_`, so DOIs
+  with several slashes (`10.1093/genetics/130.3.665`) can't be rebuilt from
+  them; 424 Crossref lookups had 404ed. `fetch_licenses.py` now reads
+  `doi_clean` from the papers CSV. The fix found no new licences.
+
+### Verified
+
+- `access.py` (the `/annotate` sidecar) with the new manifest: open only for
+  the CC BY test paper; bronze, closed, ND and an unknown accession all
+  closed.
+- GUI search "drought" over the live API: open and ND papers up to 8
+  sentences; free-to-read papers abstract sentences + a ≤197-character
+  excerpt. Access filter: 50 searched, 7 free-to-read hidden with "open + ND"
+  ticked; unknown level → HTTP 400.
+- `test_classifiers` and `test_fileutils` fail to import here (missing
+  dependencies, not touched by this work).
+
+### Still to do
+
+- **Deploy (gating is not live yet).** Copy `.data/open_access_manifest.tsv`
+  to `/data/textpresso/` on the server; create `api_keys.txt` with a key for
+  the GUI and set `TPC_API_KEY` where the GUI backend runs; rebuild the
+  `textpressoapi` image, then restart `textpressoapi` and
+  `cas_annotate_server.py`. Until then the live API still serves closed papers
+  in full to anyone. No announcement needed while only testers use it.
+- **Email OUP** (Data.Mining@oup.com), with ISU's subscription agreement in
+  hand. OUP is the largest publisher among the gated papers (413), and its
+  public pages say nothing on snippet length, transferring copies or deletion.
+  Ask whether a 200-character snippet with a DOI link on non-commercial
+  MaizeGDB is within ISU's TDM licence. Say that ISU is the licensee, the
+  miner is an ISU user and the output goes to MaizeGDB.
+- **Ask Wiley (334), Springer Nature and Taylor & Francis** the same question;
+  their snippet terms were not looked up. PNAS (338) and Genetics (133) are
+  also large; neither has a reuse licence on these papers. The ISU library
+  offered to coordinate.
+- **Closed full text on the server.** CAS files of `restricted` and
+  `free_to_read` papers sit on the Textpresso server at MaizeGDB. Elsevier's
+  current terms want written permission for third-party hosting and deletion
+  after the project. Confirm with the library whether that server counts as
+  ISU's own infrastructure.
+- **Re-run after every corpus refresh:** `build_access_csv.py` →
+  `fetch_licenses.py` → `build_oa_manifest.py`, then restart both API
+  services (commands in `ACCESS_POLICY.md`). Re-running also picks up delayed
+  licences that have since started.

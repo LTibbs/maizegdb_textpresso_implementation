@@ -135,6 +135,8 @@ def _load_module(name: str, path: Path):
 tpc = _load_module("tpc_search_combined", BIN_DIR / "tpc_search_combined.py")
 # Whole-document CAS2 parser for the full-text viewer (/api/document).
 casdoc = _load_module("casdoc", REPO_ROOT / "textpresso_classifiers" / "casdoc.py")
+# What each paper may show, by licence (see "Access gating" below).
+access_policy = _load_module("access_policy", REPO_ROOT / "textpresso_classifiers" / "access_policy.py")
 
 _orig_load_annotations = tpc._load_annotations
 _orig_category_search = tpc.category_search_response
@@ -396,48 +398,48 @@ DEFAULT_EXCLUDED_SECTIONS = {"references", "acknowledgments"}
 MAX_RESULTS = 1000
 MAX_CANDIDATES = int(os.environ.get("TEXTPRESSO_GUI_MAX_CANDIDATES", "2000"))
 
-# --- Open-access gating -----------------------------------------------------
-# Per-paper access level, from what the PDF pipeline records for every paper
-# it fetched: Unpaywall's oa_status, plus the reuse licence Europe PMC reports
-# (epmc_license, written by the pipeline's refresh_licenses.py and re-checked
-# each run, so delayed licences are picked up). Unpaywall alone isn't enough:
-# it calls journals that relicense on a delay (Genome Research, J Cell Biol)
-# "bronze" even once the article is CC BY-NC, and has no status at all for
-# some fully CC BY papers (PLoS ONE, microPublication Biology).
+# --- Access gating, by licence ---------------------------------------------
+# What a paper may show is decided by its reuse licence, not by whether it is
+# free to read: textpresso_classifiers/access_policy.py holds the rule, shared
+# with bin/build_oa_manifest.py (the API's gate), so the GUI and the API never
+# disagree. Four levels:
 #
-# The default is metadata/MaizeOpenAccess_access.csv in this repo: those two
-# columns cut from the pipeline's download_manifest.csv for the 3,299
-# MaizeOpenAccess papers (10 not in the manifest take oa_status from
-# MaizeOpenAccess_papers.csv). Regenerate it with bin/build_access_csv.py
-# when the corpus changes. Any CSV
-# with doi, oa_status and epmc_license columns works, e.g. the full
-# download_manifest.csv, via TEXTPRESSO_GUI_OA_MANIFEST. Deliberately not
+#   "open"            CC BY / BY-SA / BY-NC / BY-NC-SA / CC0 / public domain:
+#                     the full set of top matched sentences, and the full-text
+#                     viewer where the paper is stored locally.
+#   "no_derivatives"  CC BY-ND / BY-NC-ND: full set of matched sentences, but
+#                     no annotated viewer (an adaptation, which ND forbids).
+#   "free_to_read"    open access with no reuse licence found (bronze, and
+#                     green/gold/hybrid without one): not republishable, so
+#                     treated like a closed paper.
+#   "restricted"      closed or unknown.
+#
+# The last two get access_policy's limited snippets: the matching abstract
+# sentences plus one body window of at most 200 characters (_limited_snippets).
+#
+# The table is metadata/MaizeOpenAccess_access.csv in this repo: oa_status
+# and epmc_license from the pipeline's download_manifest.csv
+# (bin/build_access_csv.py), plus a license column bin/fetch_licenses.py fills
+# from Europe PMC, Unpaywall, Crossref and PMC JATS. Rebuild both when the
+# corpus changes. TEXTPRESSO_GUI_OA_MANIFEST names another table -- any CSV
+# with doi, oa_status and license (or epmc_license) columns. Deliberately not
 # TEXTPRESSO_OA_MANIFEST: the API sidecars read that name as a different file
-# (a whitespace-separated TSV, textpressoapi/access.py). Three levels:
+# (the whitespace-separated TSV build_oa_manifest.py writes).
 #
-#   "open"        Unpaywall gold / green / hybrid, OR any Creative Commons
-#                 licence in Europe PMC: the full set of top matched
-#                 sentences, and the full-text viewer where the paper is
-#                 stored locally.
-#   "publisher"   bronze without a CC licence -- free to read on the
-#                 publisher's site but not licensed for reuse, so the full
-#                 text isn't republished here (no viewer); still gets the full
-#                 set of top matched sentences.
-#   "restricted"  everything else (closed, no status, not in the manifest):
-#                 only the top few matched sentences.
+# Ontology annotations are never gated (separate /api/annotate call, which
+# returns only per-ontology summaries). If the table can't be read, every
+# paper is treated as restricted rather than guessing that it's open.
 #
-# Ontology annotations are never gated (separate /api/annotate call). If the
-# manifest can't be read, every paper is treated as restricted rather than
-# guessing that it's open.
+# Once the API gates, it limits non-open papers for clients without a key, so
+# this backend sends $TPC_API_KEY (tpc.DEFAULT_API_KEY) and applies its own
+# limits here; without a key the API's limit and this one both apply.
 OA_MANIFEST = Path(os.environ.get(
     "TEXTPRESSO_GUI_OA_MANIFEST",
     REPO_ROOT / "sorghumbase_textpresso_implementation" / "metadata" / "MaizeOpenAccess_access.csv"))
-_OPEN_STATUSES = {"gold", "green", "hybrid"}
-_PUBLISHER_STATUSES = {"bronze"}
-_OA_STATUSES = None  # accession-form DOI -> (Unpaywall oa_status, Europe PMC licence)
+_OA_STATUSES = None  # accession-form DOI -> (Unpaywall oa_status, licence)
 _OA_LOCK = threading.Lock()
 
-MAX_SNIPPETS = {"open": 8, "publisher": 8, "restricted": 3}
+MAX_SNIPPETS = 8  # FULL_SNIPPET_LEVELS; the others get _limited_snippets()
 
 
 def _load_oa_statuses() -> dict:
@@ -449,9 +451,10 @@ def _load_oa_statuses() -> dict:
                 with open(OA_MANIFEST, encoding="utf-8", errors="replace", newline="") as f:
                     for row in csv.DictReader(f):
                         if row.get("doi"):
+                            licence = access_policy.normalize_license(
+                                row.get("license") or row.get("epmc_license"))
                             table[_abstract_key(row["doi"])] = (
-                                (row.get("oa_status") or "").strip().lower(),
-                                (row.get("epmc_license") or "").strip().lower())
+                                (row.get("oa_status") or "").strip().lower(), licence)
             except OSError as e:
                 print(f"  [WARNING: OA manifest not readable ({e}); treating every paper as "
                       f"restricted -- set TEXTPRESSO_GUI_OA_MANIFEST]", file=sys.stderr)
@@ -460,7 +463,7 @@ def _load_oa_statuses() -> dict:
 
 
 def _oa_info(identifier: str) -> tuple:
-    """(Unpaywall oa_status, Europe PMC licence) for a paper; "" where unknown."""
+    """(Unpaywall oa_status, normalised licence) for a paper; "" where unknown."""
     # "MaizeOA/<acc>/<acc>.tpcas" -> <acc>, which is the DOI with "/" -> "_"
     parts = [p for p in identifier.split("/") if p]
     return _load_oa_statuses().get(parts[1].lower(), ("", "")) if len(parts) > 1 else ("", "")
@@ -471,16 +474,11 @@ def _oa_status(identifier: str) -> str:
 
 
 def _access_level(identifier: str) -> str:
-    status, license_ = _oa_info(identifier)
-    if status in _OPEN_STATUSES or license_.startswith("cc"):
-        return "open"
-    if status in _PUBLISHER_STATUSES:
-        return "publisher"
-    return "restricted"
+    return access_policy.access_level(*_oa_info(identifier))
 
 
 def _is_open_access(identifier: str) -> bool:
-    return _access_level(identifier) == "open"
+    return _access_level(identifier) in access_policy.FULL_TEXT_LEVELS
 
 
 def _can_view_full_text(identifier: str, user=None) -> bool:
@@ -488,7 +486,8 @@ def _can_view_full_text(identifier: str, user=None) -> bool:
 
     The single gate for /api/document and /api/figure (and the per-result
     viewer_allowed flag the search page uses to show or hide the link).
-    Open-access papers only for now; when GUI login exists, pass the
+    Reusable-licence papers only for now (not NoDerivatives: the viewer is
+    the annotated full text); when GUI login exists, pass the
     authenticated user here and return True for restricted papers they're
     entitled to -- nothing else needs to change.
     """
@@ -499,6 +498,8 @@ class SearchRequest(BaseModel):
     keywords: Optional[str] = None
     search_in: str = Field(default="full_text", description="Key from SEARCH_SCOPES")
     corpora: Optional[List[str]] = Field(default=None, description="Default: all available corpora")
+    access: Optional[List[str]] = Field(
+        default=None, description="Access levels to keep (access_policy.LEVELS). Default: all")
     count: int = Field(default=50, ge=1, le=MAX_RESULTS)
 
     exclude_keywords: Optional[str] = None
@@ -565,6 +566,7 @@ def _build_args(req: SearchRequest, corpora: List[str], query_type: str) -> argp
         related_synonyms=req.related_synonyms,
         cas_root=CAS_ROOT,   # None -> HTTP; a path -> parse local CAS2 files (see CAS_ROOT above)
         url=tpc.DEFAULT_URL,
+        api_key=tpc.DEFAULT_API_KEY,  # $TPC_API_KEY; see "Access gating"
     )
 
 
@@ -637,7 +639,7 @@ def get_annotate(
         response.headers.update({"ETag": etag, **_BROWSER_CACHE_HEADERS})
     # hygiene/italics are applied inside tpc._load_annotations (local CAS2) or by
     # the sidecar (HTTP); the GUI carries no filtering logic of its own.
-    args =argparse.Namespace(cas_root=CAS_ROOT, url=tpc.DEFAULT_URL,
+    args = argparse.Namespace(cas_root=CAS_ROOT, url=tpc.DEFAULT_URL, api_key=tpc.DEFAULT_API_KEY,
                               hygiene=hygiene, italics=italics)
     ontology_filter = set(ontology) if ontology else None
     report = {}
@@ -870,7 +872,8 @@ def _cached_search(payload: dict) -> list:
     def fetch(n):
         # Under _SEARCH_CACHE_LOCK: submit() only queues, it never blocks.
         future = _SEARCH_POOL.submit(
-            lambda: tpc.search({**payload, "count": n}, url=tpc.DEFAULT_URL) or [])
+            lambda: tpc.search({**payload, "count": n}, url=tpc.DEFAULT_URL,
+                               api_key=tpc.DEFAULT_API_KEY) or [])
         _SEARCH_CACHE[key] = (time.time(), n, future)
         _SEARCH_CACHE.move_to_end(key)
         while len(_SEARCH_CACHE) > _SEARCH_CACHE_SIZE:
@@ -1266,6 +1269,30 @@ def _section_snippets(doc, args, section: str, terms: List[re.Pattern]) -> List[
             and has_term(s.get("text"))]
 
 
+def _limited_snippets(sentences: List[str], terms: List[re.Pattern], title: Optional[str],
+                      abstract: Optional[str], sections_by_text: Optional[dict]):
+    """Snippets for a paper without a reusable licence -> (snippets, n_from_abstract).
+
+    The abstract sentences that contain a search term (the abstract is public
+    on PubMed and already shown on the card), then at most
+    access_policy.LIMITED_BODY_WINDOWS windows of at most
+    SNIPPET_WINDOW_CHARS around the match, from the best-ranked body sentence
+    that isn't an abstract repeat. 200 characters is Elsevier's TDM snippet
+    limit; see docs/ACCESS_POLICY.md. With no keyword (a category-only
+    search) nothing in the abstract counts as a match and the window is the
+    start of the top sentence.
+    """
+    from_abstract = []
+    if terms and abstract:
+        from_abstract = [a.strip() for a in _SENTENCE_SPLIT_RE.split(abstract)
+                         if any(t.search(a) for t in terms)]
+    abstract_n = _norm_text(abstract)
+    body = [s for s in sentences if not (abstract_n and _norm_text(s) and _norm_text(s) in abstract_n)]
+    top = _top_sentences(body, access_policy.LIMITED_BODY_WINDOWS, terms, title, abstract,
+                         sections_by_text)
+    return from_abstract + [access_policy.snippet_window(s, terms) for s in top], len(from_abstract)
+
+
 @app.post("/api/search")
 def post_search(req: SearchRequest):
     if not any([req.keywords, req.author, req.journal, req.year, req.accession, req.category]):
@@ -1279,6 +1306,11 @@ def post_search(req: SearchRequest):
 
     if req.category:
         _validate_categories_or_400(req.category)
+    if req.access is not None:
+        unknown = sorted(set(req.access) - set(access_policy.LEVELS))
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown access level(s) {unknown}; "
+                                 f"expected some of {list(access_policy.LEVELS)}")
 
     try:
         corpora = req.corpora or _cached_list_corpora()
@@ -1300,6 +1332,18 @@ def post_search(req: SearchRequest):
         results, args = _paper_level_search(req, groups, corpora, exclude_types)
     else:
         results, args = _search_with_categories(req, groups, corpora, query_type, notes)
+
+    # The Access filter. Applied to the results, not the query (Lucene knows
+    # nothing of licences), so a page can come back short; searched_count
+    # tells the frontend whether "Load more" can find more. Done before the
+    # per-paper work below so filtered papers cost nothing.
+    searched_count = len(results)
+    if req.access is not None:
+        keep = set(req.access)
+        results = [d for d in results if _access_level(d.get("identifier") or "") in keep]
+        hidden = searched_count - len(results)
+        if hidden:
+            notes.append(f"{hidden} of {searched_count} papers hidden by the access filter.")
 
     if exclude_types and query_type == "sentence" and not paper_level:
         # Same per-document filtering print_results() applies for --exclude-type
@@ -1335,11 +1379,10 @@ def post_search(req: SearchRequest):
     # matched_sentences can be very large per document (a single "sentence"
     # is sometimes a whole embedded data table) -- the frontend only ever
     # displays the first few, so cap here to cut payload size and transfer
-    # time rather than shipping everything over the wire unused. Restricted
-    # papers get a much smaller cap (see MAX_SNIPPETS / _access_level above):
-    # only the top few matched sentences, no full text.
-    # Which sentences make the cut is ranked, not just the first N -- see
-    # _top_sentences().
+    # time rather than shipping everything over the wire unused. Papers
+    # without a reusable licence get _limited_snippets() instead (see
+    # "Access gating" above). Which sentences make the cut is ranked, not just
+    # the first N -- see _top_sentences().
     terms = _search_terms(req.keywords)
     if terms and query_type not in ("sentence", "title"):
         with ThreadPoolExecutor(max_workers=10) as pool:
@@ -1348,9 +1391,9 @@ def post_search(req: SearchRequest):
             doc["matched_sentences"] = sentences
 
     for doc in results:
-        doc["access"] = _access_level(doc.get("identifier") or "")  # open | publisher | restricted
+        doc["access"] = _access_level(doc.get("identifier") or "")  # see access_policy.LEVELS
         doc["oa_status"], doc["license"] = (v or None for v in _oa_info(doc.get("identifier") or ""))
-        doc["open_access"] = doc["access"] == "open"
+        doc["open_access"] = doc["access"] in access_policy.FULL_TEXT_LEVELS
         doc["viewer_allowed"] = (_can_view_full_text(doc.get("identifier") or "")
                                  and _has_local_cas(doc.get("identifier") or ""))
         doc["abstract"] = _abstract_for(doc)
@@ -1358,11 +1401,16 @@ def post_search(req: SearchRequest):
         sentences = doc.get("matched_sentences")
         if sentences is not None:
             doc["matched_sentence_count"] = len(sentences)
-            cap = MAX_SNIPPETS[doc["access"]]
-            doc["matched_sentences"] = _top_sentences(
-                sentences, cap, terms, doc.get("title"), doc["abstract"], sections_by_text)
+            if doc["access"] in access_policy.FULL_SNIPPET_LEVELS:
+                doc["matched_sentences"] = _top_sentences(
+                    sentences, MAX_SNIPPETS, terms, doc.get("title"), doc["abstract"],
+                    sections_by_text)
+            else:
+                doc["matched_sentences"], doc["abstract_sentence_count"] = _limited_snippets(
+                    sentences, terms, doc.get("title"), doc["abstract"], sections_by_text)
 
-    return {"count": len(results), "results": results, "notes": list(dict.fromkeys(notes))}
+    return {"count": len(results), "searched_count": searched_count, "results": results,
+            "notes": list(dict.fromkeys(notes))}
 
 
 # --- Citation details (volume / issue / pages / real DOI) --------------------
@@ -1555,7 +1603,8 @@ def _not_modified(request: Request, etag: Optional[str]) -> bool:
 
 def _require_viewer_access(identifier: str):
     if not _can_view_full_text(identifier):
-        raise HTTPException(status_code=403, detail="Full text is only available for open-access papers.")
+        raise HTTPException(status_code=403, detail="Full text is only shown for papers under a "
+                            "reusable licence (CC BY, BY-NC, BY-SA, CC0); see the publisher's site.")
 
 
 def _annotation_key(a):

@@ -191,7 +191,7 @@
 
       <div class="divider"></div>
 
-      <div class="grid-2">
+      <div class="grid-3">
         <div class="field">
           <label for="excludeKeywords">Exclude keywords</label>
           <input id="excludeKeywords" type="text" placeholder="e.g. Arabidopsis">
@@ -199,6 +199,15 @@
         <div class="field">
           <label>Corpora</label>
           <div id="corporaList" class="checkbox-list">Loading corpora&hellip;</div>
+        </div>
+        <div class="field">
+          <label>Access</label>
+          <div id="accessList" class="checkbox-list">
+            <label><input type="checkbox" class="access-item" value="open" checked> Open access</label>
+            <label><input type="checkbox" class="access-item" value="no_derivatives" checked> Open (no derivatives)</label>
+            <label><input type="checkbox" class="access-item" value="free_to_read" checked> Free to read</label>
+            <label><input type="checkbox" class="access-item" value="restricted" checked> Restricted</label>
+          </div>
         </div>
       </div>
 

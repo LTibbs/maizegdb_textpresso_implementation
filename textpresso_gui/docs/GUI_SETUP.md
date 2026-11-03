@@ -172,16 +172,34 @@ Pillow the file is served as-is.
 
 Both endpoints, and the `viewer_allowed` flag on each search result, go
 through `_can_view_full_text()` in `backend/main.py`. Today that allows
-open-access papers only, and restricted papers get 403 and no link.
+papers under a reusable licence only, and every other paper gets 403 and no
+link.
 
-Access comes from `_access_level()`: Unpaywall `oa_status` gold/green/hybrid
-or any Creative Commons Europe PMC licence is `open`, bronze without one is
-`publisher` (no viewer, full set of matched sentences), and everything else is
-`restricted` (no viewer, 3 matched sentences). The statuses are read from
-`sorghumbase_textpresso_implementation/metadata/MaizeOpenAccess_access.csv`
-(columns `doi`, `oa_status`, `epmc_license`; all 3,299 MaizeOpenAccess papers),
-which works with no setup. `TEXTPRESSO_GUI_OA_MANIFEST` points it at another
-CSV with those columns, such as the pipeline's full `download_manifest.csv`.
+Access is decided by licence, by `textpresso_classifiers/access_policy.py`
+(see `docs/ACCESS_POLICY.md`): `open` (CC BY / BY-SA / BY-NC / BY-NC-SA / CC0
+/ public domain: viewer, 8 matched sentences), `no_derivatives` (CC BY-ND /
+BY-NC-ND: no viewer, 8 matched sentences), and `free_to_read` (open access
+with no licence) and `restricted` (closed), which get no viewer, the matching
+abstract sentences and one body excerpt of at most 200 characters. The table
+is `sorghumbase_textpresso_implementation/metadata/MaizeOpenAccess_access.csv`
+(columns `doi`, `oa_status`, `epmc_license`, `license`; all 3,299
+MaizeOpenAccess papers), which works with no setup. `TEXTPRESSO_GUI_OA_MANIFEST`
+points it at another CSV with `doi`, `oa_status` and `license` or
+`epmc_license` columns.
+
+The **Access** checkboxes under Advanced (next to Corpora) send
+`access: [levels]` to `/api/search`; omitted means all. The filter runs on
+the search results, not the query, so a page can come back short: the
+response's `searched_count` is the number before filtering, which the
+frontend uses to decide whether "Load more" can find more, and a note says
+how many papers were hidden.
+
+Once the live API gates (an `open_access_manifest.tsv` is installed), it
+limits non-open papers for callers without a key. Set `TPC_API_KEY` to a key
+from the server's `api_keys.txt` before starting the backend, so it gets the
+data and applies the limits above itself. Without one, search snippets for
+those papers come from the API's single 200-character window and the
+annotation panel works but full-text lookups over HTTP return blank text.
 Do not confuse it with `TEXTPRESSO_OA_MANIFEST`, which the API sidecars read
 as a different, TSV-format file. If the file cannot be read, the backend logs
 a warning and treats every paper as restricted.

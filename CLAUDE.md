@@ -512,6 +512,35 @@ each annotation panel with a "Show unfiltered" toggle. Search-hit verification
 (`filter_gene_category_results`) deliberately runs with hygiene **off**, so the
 filter never removes a paper from search results.
 
+### Access policy: licence, not OA status
+
+What a paper may show is decided by its **reuse licence**
+(`textpresso_classifiers/access_policy.py`; rationale and publisher terms in
+`docs/ACCESS_POLICY.md`). Free to read is not free to republish: bronze OA and
+green copies without a licence are treated like closed papers. One rule feeds
+three consumers -- the GUI (`_access_level()`), the access table and the API
+manifest -- so never re-implement it.
+
+| level | licence | GUI | API (no key) |
+|---|---|---|---|
+| `open` | CC BY / BY-SA / BY-NC / BY-NC-SA / CC0 / public domain | viewer + 8 sentences | full |
+| `no_derivatives` | CC BY-ND / BY-NC-ND | 8 sentences, no annotated viewer | limited |
+| `free_to_read` | none found, but OA | abstract sentences + one <=200-char window | limited |
+| `restricted` | none, closed | same as above | limited |
+
+API "limited" = metadata + abstract + 1 matched sentence cut to 200 bytes
+around the keyword; `/annotate` blanks text and terms. 200 characters is
+Elsevier's TDM snippet limit, the only written one found (2026-11-03).
+
+Pipeline after a corpus refresh: `bin/build_access_csv.py` ->
+`bin/fetch_licenses.py` (Europe PMC -> Unpaywall -> Crossref vor CC licence ->
+PMC JATS `<license>`, cached) -> `bin/build_oa_manifest.py --out
+$AGR/.data/open_access_manifest.tsv` (`@default closed`, reusable licences
+listed open), then restart `textpressoapi` and `cas_annotate_server.py`. The
+manifest's existence is what turns API gating on; until it is installed the
+live API serves every paper in full. The GUI must then run with `TPC_API_KEY`
+set (a key from the server's `api_keys.txt`) or the API limits it too.
+
 ### Testing against the live API
 
 ```bash
