@@ -11,8 +11,10 @@
 #
 # Papers with staged JATS (raw_files/xml/<CORPUS>/<acc>/<acc>.jats.json, from
 # bin/fetch_jats.py) get their CAS-1 from JATS (articles2cas -t 5); the rest go
-# through the PDF tokenizer. Every paper still needs its PDF: .bib generation
-# reads it, and the PDF keeps the merged supplements.
+# through the PDF tokenizer. A paper with a PDF should keep it even when it has
+# JATS: the PDF holds the merged supplements and the figures. Papers that exist
+# only as XML (staged JATS and no PDF dir, from bin/stage_publisher_xml.py) are
+# processed too: no figures, and a .bib from the metadata CSV alone.
 #
 # It deliberately does NOT build the Lucene index. The server operator merges
 # the packaged trees into the mounted /data/textpresso and runs `index` there.
@@ -57,6 +59,14 @@
 #                     debugging instead of removing it.
 #   -x                Skip step 6 (packaging): for a run on the server
 #                     itself, where the outputs are already in place.
+#   -L ACC_FILE       Host file of accessions, one per line: process only
+#                     these, out of everything staged in the corpus. Use it
+#                     to add papers to a corpus that is already built — the
+#                     annotate step's newer-than check is always true for its
+#                     fresh symlink tree, so without -L every paper already
+#                     in the corpus is re-extracted, re-tokenized and
+#                     re-annotated. (Image staging still walks the whole
+#                     corpus; it never overwrites.)
 #   -n                Dry run: print what would happen, do nothing.
 #   -h                This help.
 #
@@ -78,11 +88,13 @@ OUTDIR="handoff"
 KEEP_TMP=0
 NO_PACKAGE=0
 DRY_RUN=0
+ONLY_LIST=""
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed 's/^# \{0,1\}//; s/^#$//' | head -n -1; exit "${1:-0}"; }
 
-while getopts ":c:s:j:C:P:t:O:o:kxnh" opt; do
+while getopts ":c:s:j:C:P:t:O:o:L:kxnh" opt; do
   case "$opt" in
+    L) ONLY_LIST="$OPTARG" ;;
     c) CORPUS="$OPTARG" ;;
     s) SRC_PDF_DIR="$OPTARG" ;;
     j) JATS_SRC_DIR="$OPTARG" ;;
@@ -265,16 +277,30 @@ else
   log "Stage PDFs — skipped (-s not given; assuming already staged)"
 fi
 
-STAGED_COUNT="$(dexec "find '${RAW_PDF}' -mindepth 2 -maxdepth 2 -iname '*.pdf' 2>/dev/null | wc -l" | tr -d '[:space:]')"
+# XML-only papers: staged JATS (raw_files/xml/<CORPUS>/<acc>/<acc>.jats.json,
+# e.g. from bin/stage_publisher_xml.py) with no PDF dir. They are tokenized
+# from the JATS like any other; the PDF-only steps (pdf2txtimg, figures) skip
+# them, and their .bib comes from the metadata CSV alone.
+XML_ONLY_SH="for d in '${RAW_XML}'/*/; do a=\$(basename \"\$d\"); [[ -f \"\${d}\${a}.jats.json\" && ! -d '${RAW_PDF}/'\"\$a\" ]] && echo \"\$a\"; done; true"
+STAGED_COUNT="$(dexec "n=\$(find '${RAW_PDF}' -mindepth 2 -maxdepth 2 -iname '*.pdf' 2>/dev/null | wc -l); x=\$( { ${XML_ONLY_SH}; } | wc -l); echo \$((n+x))" | tr -d '[:space:]')"
 if [[ "${STAGED_COUNT:-0}" -eq 0 ]]; then
   if [[ "$DRY_RUN" == "1" && -n "$SRC_PDF_DIR" ]]; then
     echo "  (dry-run) ${#pdfs[@]} PDF(s) from $SRC_PDF_DIR would be staged under ${RAW_PDF}"
   else
-    die "no staged PDFs found under ${RAW_PDF}"
+    die "no staged PDFs under ${RAW_PDF} and no XML-only JATS under ${RAW_XML}"
   fi
 else
   echo "  staged accessions: $STAGED_COUNT"
-  dexec "ls '${RAW_PDF}' > '${ACC_LIST}'; wc -l < '${ACC_LIST}'" >/dev/null || true
+  dexec "{ ls '${RAW_PDF}' 2>/dev/null; ${XML_ONLY_SH}; } | sort -u > '${ACC_LIST}'; wc -l < '${ACC_LIST}'" >/dev/null || true
+  if [[ -n "$ONLY_LIST" ]]; then
+    tr -d '\r' < "$ONLY_LIST" | docker exec -i "$CONTAINER" bash -c "cat > '/tmp/${CORPUS_TAG}_only.txt'"
+    N_ONLY="$(dexec "
+      grep -Fxf '/tmp/${CORPUS_TAG}_only.txt' '${ACC_LIST}' > '${ACC_LIST}.only' || true
+      mv '${ACC_LIST}.only' '${ACC_LIST}'
+      wc -l < '${ACC_LIST}'" | tr -d '[:space:]')"
+    echo "  -L: restricted to ${N_ONLY} accession(s) listed in ${ONLY_LIST}"
+    [[ "${N_ONLY:-0}" -gt 0 ]] || die "-L list matches no staged accession under ${RAW_PDF}"
+  fi
 fi
 
 # ----------------------------------------------------------------------------
@@ -378,16 +404,18 @@ if [[ "$TOK_MODE" == "4" ]]; then
     set -euo pipefail
     : > /tmp/${CORPUS_TAG}_pdf_paths.txt
     for acc in \$(cat '${ACC_LIST}'); do
-      echo '${RAW_PDF}/'\"\${acc}\"'/'\"\${acc}\"'.pdf' >> /tmp/${CORPUS_TAG}_pdf_paths.txt
+      p='${RAW_PDF}/'\"\${acc}\"'/'\"\${acc}\"'.pdf'
+      [[ -f \"\$p\" ]] && echo \"\$p\" >> /tmp/${CORPUS_TAG}_pdf_paths.txt   # XML-only papers have none
     done
     cat /tmp/${CORPUS_TAG}_pdf_paths.txt | xargs -r -n1 -P${NPROC} -I{} timeout 600 pdf2txtimg {} || true
     c=0; t=0
     for acc in \$(cat '${ACC_LIST}'); do
+      [[ -f '${RAW_PDF}/'\"\${acc}\"'/'\"\${acc}\"'.pdf' ]] || continue
       t=\$((t+1))
       [[ -f '${RAW_PDF}/'\"\${acc}\"'/'\"\${acc}\"'.00001.txt' ]] && c=\$((c+1))
     done
-    echo \"  per-page text extracted: \${c} / \${t}\"
-    [[ \${c} -gt 0 ]] || { echo 'pdf2txtimg produced nothing' >&2; exit 1; }
+    echo \"  per-page text extracted: \${c} / \${t}  (\$(wc -l < '${ACC_LIST}') accession(s); the rest are XML-only)\"
+    [[ \${t} -eq 0 || \${c} -gt 0 ]] || { echo 'pdf2txtimg produced nothing' >&2; exit 1; }
     [[ \${c} -eq \${t} ]] || echo \"  WARN: \$((t-c)) PDF(s) got no per-page text — they will produce zero-sentence CAS-1 (flagged in the verify step below)\" >&2
   "
 fi
@@ -456,15 +484,16 @@ dexec "
   set -euo pipefail
   rm -rf '${STAGE_ROOT}'
   mkdir -p '${STAGE_ROOT}/cas1/${CORPUS}'
-  find '${CAS1}' -mindepth 1 -maxdepth 1 -type d -print0 |
-  while IFS= read -r -d '' src; do
-    acc=\$(basename \"\${src}\")
+  # only this run's accessions (all staged ones, or the -L subset)
+  while IFS= read -r acc; do
+    src='${CAS1}/'\"\${acc}\"
+    [[ -d \"\${src}\" ]] || continue
     dst=\"${STAGE_ROOT}/cas1/${CORPUS}/\${acc}\"
     mkdir -p \"\${dst}\"
     find \"\${src}\" -maxdepth 1 -name '*.tpcas.gz' -print -quit |
     while IFS= read -r cas; do ln -sf \"\${cas}\" \"\${dst}/\$(basename \"\${cas}\")\"; done
     [[ -d \"\${src}/images\" ]] && ln -sfn \"\${src}/images\" \"\${dst}/images\" || true
-  done
+  done < '${ACC_LIST}'
   rm -f '${BASE}/tmp/07cas1tocas2.lock'
   annotate -c '${STAGE_ROOT}/cas1' -C '${BASE}/tpcas-2' -t '${BASE}/tmp' -P ${NPROC} 2>&1 | tee '${ANN_LOG}'
 "
