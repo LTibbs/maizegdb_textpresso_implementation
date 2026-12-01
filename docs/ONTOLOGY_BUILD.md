@@ -391,6 +391,50 @@ dropped (`GA` as an acylase, the `(related)` strings, ...):
    re-index the corpus.
 5. Restart the sidecar so it reads the matching `match_dictionary.csv.gz`.
 
+## Gene spellings: case and the Zm prefix (2026-11-03)
+
+The lexicon trie is case-sensitive, and `CreateLexica.bash` skips
+`generatelexicalvariations` for the gene tables (it inflected `MARK` into
+`marked`). So a gene was matched only in its OBO spelling: `abp1`, never `ABP1`
+or `ZmABP1`. Against the MaizeGDB curator lists (2,002 papers, 19,774 curated
+gene-paper pairs), Textpresso found 65.7% after all filters; of the misses, 920
+were in the text only in another case and 338 only with a Zm prefix, and in a
+150-paper check none of 16,372 gene annotations differed from the OBO spelling.
+
+`bin/build_gene_variants.py` writes `.data/annotation_build/gene_variants.tsv`
+(`term<TAB>v1|v2|...`), and `CreateLexica.bash` loads it into the gene tables'
+`lexicalvariations` column (`TEXTPRESSO_GENE_VARIANTS` names another file).
+The annotator already adds that column to the trie under the term's own
+category, so a variant keeps its gene and channel. The rules are in the
+script's docstring. In short, digit-bearing forms only; lowercase OBO forms get
+UPPER, Capitalised and three Zm spellings; cased forms keep their case and get
+only `Zm` + the form; nothing that is already any gene's OBO spelling (`HAK5` is
+hak6's, so hak5 does not get it); and `BLOCKED_VARIANTS`.
+
+Simulated over MaizeOpenAccess with the production gene filters (sections,
+italics rule, English-word rule):
+
+| | before | with variants |
+|---|---|---|
+| curated genes found | 12,990 (65.7%) | 13,878 (70.2%) |
+| … of the 14,875 named in our text | 87.3% | 93.3% |
+| gene mentions kept | 340,556 (36.9% confirmed) | 414,397 (40.7%) |
+| new mentions kept | — | 73,019 (58.8% confirmed) |
+
+`BLOCKED_VARIANTS` came from a screen (>= 30 surviving mentions, <= 5%
+confirmed) read in context: ions (`Ca2`, `Mn2`), mycotoxins (`FB1`, `AFB1`),
+domains and complexes (`AP2`, `PB1`, `PRC2`), `G2`, `X1`, `MS2`, `Pop1`,
+chromosomes 1-10, and `ZmPIP1`/`ZmPho1`, which in text are family members
+(`ZmPIP1;1`). It removed 5,357 mentions for 3 curated genes. Real genes that
+curators did not record (`Ubi1`, `Actin1`, `COP1`, dominant-allele `C1`/`R1`)
+stayed. The italics rule needs no rebuild: its index, class map and lookups all
+fold to lowercase, so `ABP1` is judged as `abp1`; Zm spellings are absent from
+the index and abstain.
+
+This changes which strings are matched, so it takes effect only after
+`CreateLexica.bash` and a re-annotate and re-index. Re-run the builder whenever
+the gene OBO changes, and `~/rule_eval/recall_eval.py` (WSL) to re-measure.
+
 ## Category depth in tpso: every term is its own category
 
 `tpso` assigns each lexicon row a *category*, and that category, not the

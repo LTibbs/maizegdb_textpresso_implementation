@@ -382,6 +382,15 @@ them before a re-index). Tiers are frozen at build time, so this module has no
   terms are matched (2026-10-22); moving the `*_annot.obo` files into
   `obofiles4production/` also means moving the raw `go.obo`/`po.obo`/`to.obo`
   out — see "Re-indexing with the annotation build" in `docs/ONTOLOGY_BUILD.md`.
+- `bin/build_gene_variants.py` — case and Zm-prefix spellings for the gene
+  lexicon (`ABP1`/`Abp1`/`ZmAbp1` for `abp1`), written to
+  `.data/annotation_build/gene_variants.tsv` and loaded by `CreateLexica.bash`
+  into the gene tables' `lexicalvariations`. The lexicon trie is
+  **case-sensitive**, so without it a gene matches only in its OBO spelling.
+  Digit-bearing forms only; never a spelling that is already another gene's
+  (`HAK5` is hak6's), plus `BLOCKED_VARIANTS`. Takes effect after a lexicon
+  rebuild and re-index; rebuild it with the gene OBO. Simulated recall of
+  curated genes: 65.7% -> 70.2% (`docs/ONTOLOGY_BUILD.md`).
 - `bin/jats_italics.py` — builds the italic index from PubMed Central JATS,
   excluding references/acknowledgments. Two guards, both added 2026-10-21
   after they were found in the live index. First, esearch's `[DOI]` field also
