@@ -533,12 +533,14 @@ manifest -- so never re-implement it.
 | level | licence | GUI | API (no key) |
 |---|---|---|---|
 | `open` | CC BY / BY-SA / BY-NC / BY-NC-SA / CC0 / public domain | viewer + 8 sentences | full |
-| `no_derivatives` | CC BY-ND / BY-NC-ND | 8 sentences, no annotated viewer | limited |
+| `no_derivatives` | CC BY-ND / BY-NC-ND | abstract sentences + one <=200-char window | limited |
 | `free_to_read` | none found, but OA | abstract sentences + one <=200-char window | limited |
 | `restricted` | none, closed | same as above | limited |
 
 API "limited" = metadata + abstract + 1 matched sentence cut to 200 bytes
-around the keyword; `/annotate` blanks text and terms. 200 characters is
+around the keyword; `/annotate` blanks sentence text but keeps annotations
+(terms included). Two tiers: only `open` gets full access; the four levels
+remain as labels for the GUI's Access filter (free to read vs not). 200 characters is
 Elsevier's TDM snippet limit, the only written one found (2026-11-03).
 
 Pipeline after a corpus refresh: `bin/build_access_csv.py` ->

@@ -76,8 +76,24 @@ input, select, textarea, button { font-family: inherit; font-size: 14px; }
   box-shadow: 0 2px 8px rgba(0,0,0,0.2);
   opacity: 0; visibility: hidden; transition: opacity 0.15s ease;
   z-index: 20; pointer-events: none;
+  /* don't inherit a host's styling (e.g. uppercase, nowrap table headers) */
+  text-align: left; text-transform: none; letter-spacing: normal; white-space: normal;
 }
 .info-bubble:hover::after, .info-bubble:focus::after { opacity: 1; visibility: visible; }
+/* .end: open leftwards (a bubble near the right edge). */
+.info-bubble.end::after { left: auto; right: 0; }
+/* .floating: the tooltip is the .float-tip element app.js places on <body>
+   (showFloatTip), for bubbles where a ::after tooltip would be clipped or
+   covered (the results table header). Same look as the ::after one. */
+.info-bubble.floating::after { content: none; }
+.float-tip {
+  position: fixed; z-index: 1000; width: 260px; max-width: calc(100vw - 16px);
+  background: #333; color: #fff; font-size: 12px; font-weight: 400;
+  line-height: 1.4; padding: 8px 10px; border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2); pointer-events: none;
+  text-align: left; text-transform: none; letter-spacing: normal; white-space: normal;
+}
+.float-tip[hidden] { display: none; }
 
 .search-input {
   width: 100%; height: 48px; padding: 0 16px; font-size: 16px;

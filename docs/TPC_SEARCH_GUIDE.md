@@ -130,11 +130,11 @@ full text.]
 ```
 
 In JSON output such a paper carries `"open_access": false` and
-`"access_limited": true`. With `--annotate`, the ontology summary still lists
-the categories in the paper, substituting the category label for the withheld
-matched term; `--annotate-sentences` returns the annotation offsets and
-categories with sentence text and term blank and adds `"access_limited": true`
-to that paper's entry.
+`"access_limited": true`. With `--annotate`, the ontology summary lists the
+genes and ontology terms in the paper as for any other paper (annotations are
+shown for every paper); `--annotate-sentences` returns the annotations with
+the sentence text blank and adds `"access_limited": true` to that paper's
+entry.
 
 Pass a key (issued by the server operator) to get the full text and
 annotations — via the environment or per invocation:

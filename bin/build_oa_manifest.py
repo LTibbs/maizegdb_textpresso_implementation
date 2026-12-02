@@ -15,9 +15,9 @@ same rule the GUI uses (textpresso_classifiers/access_policy.py):
 
 Everything else -- NoDerivatives, free to read without a licence, closed --
 is left at the closed default, so an unauthenticated client gets metadata,
-the abstract and a limited snippet, and /annotate returns offsets and
-categories without the text. NoDerivatives papers are closed here because
-/annotate is the annotated full text. A valid API key (the GUI's) lifts the
+the abstract and a limited snippet, and /annotate returns the annotations
+without the sentence text. NoDerivatives papers are closed, as in the GUI:
+only "open" gets full access. A valid API key (the GUI's) lifts the
 limit; the GUI then applies its own per-level limits.
 
 Default closed means a paper added to the corpus is gated until it is in the

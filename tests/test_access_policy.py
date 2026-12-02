@@ -67,10 +67,12 @@ class TestAccessLevel(unittest.TestCase):
         self.assertEqual(policy.access_level("", ""), "restricted")
         self.assertEqual(policy.access_level("green", "other-oa"), "free_to_read")
 
-    def test_only_open_gets_full_text(self):
+    def test_only_open_gets_full_access(self):
+        # Two tiers: "open" gets everything, every other level is limited.
         self.assertEqual(policy.FULL_TEXT_LEVELS, {"open"})
-        self.assertNotIn("no_derivatives", policy.FULL_TEXT_LEVELS)
-        self.assertIn("no_derivatives", policy.FULL_SNIPPET_LEVELS)
+        self.assertEqual(policy.FULL_SNIPPET_LEVELS, {"open"})
+        self.assertEqual(set(policy.LEVELS),
+                         {"open", "no_derivatives", "free_to_read", "restricted"})
 
 
 class TestSnippetWindow(unittest.TestCase):

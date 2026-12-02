@@ -201,7 +201,11 @@
           <div id="corporaList" class="checkbox-list">Loading corpora&hellip;</div>
         </div>
         <div class="field">
-          <label>Access</label>
+          <label>Access
+            <span class="info-bubble end access-help" tabindex="0" role="img" aria-label="Help: Access">?</span>
+          </label>
+          <!-- The tooltip text is filled in by app.js (ACCESS_HELP), so this and
+               the table's Access column say the same thing. -->
           <div id="accessList" class="checkbox-list">
             <label><input type="checkbox" class="access-item" value="open" checked> Open access</label>
             <label><input type="checkbox" class="access-item" value="no_derivatives" checked> Open (no derivatives)</label>

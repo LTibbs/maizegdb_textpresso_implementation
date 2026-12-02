@@ -791,21 +791,61 @@
 
   // Access level from the backend, decided by the paper's reuse licence (see
   // textpresso_classifiers/access_policy.py): "open" (CC BY / BY-NC / BY-SA /
-  // CC0), "no_derivatives" (CC BY-ND / BY-NC-ND: sentences, no annotated
-  // viewer), "free_to_read" (open access with no reuse licence) and
-  // "restricted" (closed). The last two get the abstract's matching sentences
-  // plus one short excerpt from the body.
+  // CC0), "no_derivatives" (CC BY-ND / BY-NC-ND), "free_to_read" (open access
+  // with no reuse licence) and "restricted" (closed). Only "open" gets full
+  // access; the other three get the abstract's matching sentences plus one
+  // short excerpt from the body. The middle two are free to read on the
+  // publisher's site, which is what the Access filter lets users pick out.
   const ACCESS = {
     open: { label: "Open access", rank: 3,
-      tip: "Openly licensed: full matched sentences, and the annotated full text where available." },
+      tip: "Openly licensed (CC BY, BY-NC, BY-SA, CC0 or public domain): full matched sentences, and the annotated full text where available." },
     no_derivatives: { label: "Open (no derivatives)", rank: 2,
-      tip: "Open access under a NoDerivatives licence: matched sentences are shown, but not the annotated full text." },
+      tip: "Free to read on the publisher's site under a NoDerivatives licence, which doesn't allow adapted copies: only abstract sentences and a short excerpt are shown here." },
     free_to_read: { label: "Free to read", rank: 1,
       tip: "Free to read on the publisher's or a repository's site, but not licensed for reuse: only abstract sentences and a short excerpt are shown here." },
     restricted: { label: "Restricted", rank: 0,
       tip: "Not open access: only abstract sentences and a short excerpt are shown." },
   };
   const accessLevel = (doc) => (ACCESS[doc.access] ? doc.access : "restricted");
+
+  // Overview for the Access filter and the table's Access column.
+  const ACCESS_HELP = "Access for a paper depends on its licence. Gene and ontology " +
+    "annotations are shown for every paper. Open access (CC BY and similar reuse licences): " +
+    "matched sentences and annotated full text. Other papers: matching abstract sentences " +
+    "plus one short excerpt. Open (no derivatives) and Free to read papers are free to read " +
+    "on the publisher's site.";
+  document.querySelectorAll(".access-help").forEach((el) => { el.dataset.tooltip = ACCESS_HELP; });
+
+  // A ".floating" bubble's tooltip is drawn by script, not by its ::after, in
+  // one element on <body>: inside the results table a CSS tooltip is clipped by
+  // the table's scroll box or covered by the toolbar above it. Placed below the
+  // bubble (above it if there's no room), right edge level with the bubble's,
+  // kept inside the window.
+  const floatTip = document.createElement("div");
+  floatTip.className = "float-tip";
+  floatTip.setAttribute("role", "tooltip");
+  floatTip.hidden = true;
+  document.body.appendChild(floatTip);
+  function showFloatTip(bubble) {
+    floatTip.textContent = bubble.dataset.tooltip || "";
+    floatTip.hidden = false;
+    const b = bubble.getBoundingClientRect();
+    const t = floatTip.getBoundingClientRect();
+    const left = Math.max(8, Math.min(b.right - t.width, window.innerWidth - t.width - 8));
+    let top = b.bottom + 8;
+    if (top + t.height > window.innerHeight - 8 && b.top - t.height - 8 >= 8) top = b.top - t.height - 8;
+    floatTip.style.left = `${left}px`;
+    floatTip.style.top = `${top}px`;
+  }
+  const hideFloatTip = () => { floatTip.hidden = true; };
+  ["mouseover", "focusin"].forEach((type) => document.addEventListener(type, (e) => {
+    const bubble = e.target.closest && e.target.closest(".info-bubble.floating");
+    if (bubble) showFloatTip(bubble);
+  }));
+  ["mouseout", "focusout"].forEach((type) => document.addEventListener(type, (e) => {
+    if (e.target.closest && e.target.closest(".info-bubble.floating")) hideFloatTip();
+  }));
+  window.addEventListener("scroll", hideFloatTip, true);
 
   function accessBadge(doc) {
     const level = accessLevel(doc);
@@ -855,16 +895,23 @@
     renderResults(lastResults, lastQueryBody ? lastQueryBody.keywords || "" : "");
   }
 
-  function sortHeader(key, className) {
+  // extra: HTML placed after the sort button (outside it, so clicking it
+  // doesn't sort), e.g. an info bubble.
+  function sortHeader(key, className, extra = "") {
     const col = sortColumn(key);
     const active = tableSort && tableSort.key === key;
     const arrow = !active ? "&#8693;" : tableSort.dir === 1 ? "&#9650;" : "&#9660;";
     const ariaSort = !active ? "none" : tableSort.dir === 1 ? "ascending" : "descending";
     return `<th class="${className}" aria-sort="${ariaSort}">
       <button type="button" class="sort-btn${active ? " active" : ""}" data-sort="${key}"
-        title="Sort by ${escapeHtml(col.label.toLowerCase())}">${escapeHtml(col.label)}<span class="sort-arrow">${arrow}</span></button>
+        title="Sort by ${escapeHtml(col.label.toLowerCase())}">${escapeHtml(col.label)}<span class="sort-arrow">${arrow}</span></button>${extra}
     </th>`;
   }
+
+  // "floating": its tooltip is drawn by showFloatTip(), see ACCESS_HELP.
+  const accessHelpBubble = () =>
+    `<span class="info-bubble floating" tabindex="0" role="img" aria-label="Help: Access"
+      data-tooltip="${escapeHtml(ACCESS_HELP)}">?</span>`;
 
   function renderTable(results, keywords) {
     const wrap = document.createElement("div");
@@ -877,7 +924,7 @@
             ${sortHeader("author", "col-authors")}
             ${sortHeader("year", "col-year")}
             ${sortHeader("score", "col-score")}
-            ${sortHeader("access", "col-access")}
+            ${sortHeader("access", "col-access", accessHelpBubble())}
             <th class="col-actions">Actions</th>
           </tr>
         </thead>

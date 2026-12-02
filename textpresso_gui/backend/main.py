@@ -402,20 +402,19 @@ MAX_CANDIDATES = int(os.environ.get("TEXTPRESSO_GUI_MAX_CANDIDATES", "2000"))
 # What a paper may show is decided by its reuse licence, not by whether it is
 # free to read: textpresso_classifiers/access_policy.py holds the rule, shared
 # with bin/build_oa_manifest.py (the API's gate), so the GUI and the API never
-# disagree. Four levels:
+# disagree. Two tiers of access, four labels (the labels drive the Access
+# filter, so users can find papers free to read on the publisher's site):
 #
 #   "open"            CC BY / BY-SA / BY-NC / BY-NC-SA / CC0 / public domain:
 #                     the full set of top matched sentences, and the full-text
 #                     viewer where the paper is stored locally.
-#   "no_derivatives"  CC BY-ND / BY-NC-ND: full set of matched sentences, but
-#                     no annotated viewer (an adaptation, which ND forbids).
+#   "no_derivatives"  CC BY-ND / BY-NC-ND: free to read, limited here.
 #   "free_to_read"    open access with no reuse licence found (bronze, and
-#                     green/gold/hybrid without one): not republishable, so
-#                     treated like a closed paper.
-#   "restricted"      closed or unknown.
+#                     green/gold/hybrid without one): free to read, limited.
+#   "restricted"      closed or unknown: limited.
 #
-# The last two get access_policy's limited snippets: the matching abstract
-# sentences plus one body window of at most 200 characters (_limited_snippets).
+# Limited = access_policy's limited snippets: the matching abstract sentences
+# plus one body window of at most 200 characters (_limited_snippets).
 #
 # The table is metadata/MaizeOpenAccess_access.csv in this repo: oa_status
 # and epmc_license from the pipeline's download_manifest.csv
@@ -439,7 +438,7 @@ OA_MANIFEST = Path(os.environ.get(
 _OA_STATUSES = None  # accession-form DOI -> (Unpaywall oa_status, licence)
 _OA_LOCK = threading.Lock()
 
-MAX_SNIPPETS = 8  # FULL_SNIPPET_LEVELS; the others get _limited_snippets()
+MAX_SNIPPETS = 8  # FULL_SNIPPET_LEVELS ("open"); the others get _limited_snippets()
 
 
 def _load_oa_statuses() -> dict:
@@ -1210,13 +1209,16 @@ def _section_category_search(req: SearchRequest, groups, corpora: List[str], exc
             return None  # no CAS2 -- can't tell
         annotations = tpc._ca.exclude_sections(annotations, sections, exclude_types)
         text = {"title": doc.get("title"), "abstract": _abstract_for(doc)}.get(section)
-        if text and not limited:
+        # A limited paper still has its terms (the server blanks only sentence
+        # text), so title/abstract text from our metadata can be matched;
+        # servers before 2026-12-02 blanked the terms too, hence the check.
+        if text and (not limited or any(a.get("term") for a in annotations)):
             hits = [a for a in annotations if _term_in_text(a["term"], text)]
             parts = _SENTENCE_SPLIT_RE.split(text) if section == "abstract" else []
             snippets = [p for p in parts if any(_term_in_text(a["term"], p) for a in hits)]
         elif section == "title" or (section == "abstract"
                                     and not any(s["type"] == "abstract" for s in sections)):
-            return None if limited else False  # limited: terms come back blank
+            return None if limited else False  # limited: no text to match against
         else:
             hits = [a for a in annotations
                     if section in tpc._ca.section_types_at(a["begin"], a["end"], sections)]

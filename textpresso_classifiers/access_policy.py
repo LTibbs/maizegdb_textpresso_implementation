@@ -6,27 +6,32 @@ open-access manifest (bin/build_oa_manifest.py), so the three never disagree.
 No third-party imports.
 
 Open access is a statement about who can *read* a paper; what we may
-*republish* is set by its licence. So the licence decides, and OA status only
-separates papers that are free to read from closed ones:
+*republish* is set by its licence. So the licence decides. There are two tiers
+of what we show:
+
+  * "open" -- full access: full text, the annotated viewer, the full set of
+    matching sentences.
+  * everything else -- limited: the matching abstract sentences (the abstract
+    is public on PubMed) and at most LIMITED_BODY_WINDOWS window of at most
+    SNIPPET_WINDOW_CHARS around the match from the body, always shown with the
+    DOI link.
+
+Ontology annotations are shown for every paper in both tiers.
+
+The four LEVELS are kept as labels so users can filter for papers they can
+read for free on the publisher's site, even where we show only a snippet:
 
   "open"            a Creative Commons licence without NoDerivatives (CC BY,
-                    BY-SA, BY-NC, BY-NC-SA), CC0 or public domain: full text,
-                    the annotated viewer, the full set of matching sentences.
-                    BY-NC is fine because MaizeGDB is non-commercial.
-  "no_derivatives"  CC BY-ND / BY-NC-ND: verbatim copies are licensed, but an
-                    annotated full-text view is arguably an adaptation, so no
-                    viewer and no annotated text from the API; matching
-                    sentences are still shown in full.
+                    BY-SA, BY-NC, BY-NC-SA), CC0 or public domain. BY-NC is
+                    fine because MaizeGDB is non-commercial.
+  "no_derivatives"  CC BY-ND / BY-NC-ND: free to read, but our annotated view
+                    and our sentence selection are arguably adaptations, so
+                    limited.
   "free_to_read"    open access with no licence found (Unpaywall bronze,
                     green or gold/hybrid without one): free on the publisher's
                     or a repository's site but not licensed for reuse, so
-                    treated like a closed paper here.
-  "restricted"      closed, or no status at all.
-
-"free_to_read" and "restricted" get LIMITED_SNIPPETS: the matching abstract
-sentences (the abstract is public on PubMed) and at most one window of at most
-SNIPPET_WINDOW_CHARS around the match from the body, always shown with the
-DOI link. 200 characters is Elsevier's TDM licence limit, the only publisher
+                    limited.
+  "restricted"      closed, or no status at all: limited. 200 characters is Elsevier's TDM licence limit, the only publisher
 limit we found in writing; see docs/ACCESS_POLICY.md.
 """
 
@@ -36,12 +41,13 @@ LEVELS = ("open", "no_derivatives", "free_to_read", "restricted")
 
 #: Levels whose full text (and its annotations) may be served to anyone.
 FULL_TEXT_LEVELS = {"open"}
-#: Levels whose matching sentences may be shown verbatim and in full.
-FULL_SNIPPET_LEVELS = {"open", "no_derivatives"}
+#: Levels whose matching sentences may be shown verbatim and in full. The
+#: same as FULL_TEXT_LEVELS: there are only two tiers (see module docstring).
+FULL_SNIPPET_LEVELS = {"open"}
 
 SNIPPET_WINDOW_CHARS = 200
-#: Body windows shown per paper for the limited levels (abstract sentences
-#: are extra; they are public anyway).
+#: Body windows shown per paper for every level but "open" (abstract
+#: sentences are extra; they are public anyway).
 LIMITED_BODY_WINDOWS = 1
 
 _OPEN_STATUSES = {"gold", "green", "hybrid", "bronze"}

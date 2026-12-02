@@ -755,9 +755,10 @@ def _load_annotations(doc, args, ontology_filter=None, include_related=False,
     control RELATED synonym visibility.
 
     ``limited`` is True when the server returned a reduced payload for a
-    non-open-access paper (no valid --api-key): sentence ``text`` and
-    annotation ``term`` come back blank, though offsets, categories and
-    sections are intact. Always False for the --cas-root local-file path.
+    non-open-access paper (no valid --api-key): sentence ``text`` comes back
+    blank, though annotations (offsets, categories, matched ``term``) and
+    sections are intact. Servers before 2026-12-02 also blanked ``term``.
+    Always False for the --cas-root local-file path.
 
     By default this fetches from cas_annotate_server.py over HTTP (works from
     anywhere with network access). If args.cas_root is set, it instead parses
@@ -1016,10 +1017,9 @@ def _ontology_summary(annotations):
     """Return {ontology: sorted unique labels} for the --annotate summary.
 
     Prefers the matched term text; falls back to the category label when the
-    term is blank. The server blanks the term (but keeps the category and
-    offsets) for a non-open-access paper fetched without an --api-key, so this
-    still shows which ontology terms occur, just not the surface strings that
-    matched them. A leading "RELATED:" on a category (a RELATED-synonym link)
+    term is blank. Servers before 2026-12-02 blanked the term (but kept the
+    category and offsets) for a non-open-access paper fetched without an
+    --api-key; the fallback still shows which ontology terms occur there. A leading "RELATED:" on a category (a RELATED-synonym link)
     is stripped so the fallback label matches what the term-based view shows.
     """
     groups = {}
@@ -1096,7 +1096,7 @@ def print_results(results, args):
                 entry["hygiene"] = report
             if limited or doc.get("access_limited"):
                 # Non-open-access paper without a valid --api-key: sentence text
-                # and annotation term come back blank (offsets/categories kept).
+                # comes back blank (annotations and their terms are kept).
                 entry["access_limited"] = True
             if args.type == "sentence":
                 entry["search_matched_sentences"] = doc.get("matched_sentences", [])

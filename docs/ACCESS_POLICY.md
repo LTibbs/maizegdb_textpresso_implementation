@@ -10,27 +10,54 @@ Open access says who can **read** a paper. Its licence says what we may
 **republish**. Showing sentences, and above all an annotated full-text view,
 is republishing, so the licence decides.
 
-| level | licence | GUI | public API, no key |
+There are **two tiers of access**:
+
+| tier | levels | GUI | public API, no key |
 |---|---|---|---|
-| `open` | CC BY, BY-SA, BY-NC, BY-NC-SA, CC0, public domain | annotated full-text viewer, up to 8 matched sentences | full |
-| `no_derivatives` | CC BY-ND, BY-NC-ND | up to 8 matched sentences, no viewer | limited |
-| `free_to_read` | none found; OA status gold, green, hybrid or bronze | matching abstract sentences + one body window of at most 200 characters | limited |
-| `restricted` | none found; closed or no status | same as `free_to_read` | limited |
+| full | `open` | annotated full-text viewer, up to 8 matched sentences | full |
+| limited | `no_derivatives`, `free_to_read`, `restricted` | matching abstract sentences + one body window of at most 200 characters | limited |
+
+The **four levels** stay as labels, and the GUI's Access filter offers all
+four. That way users can find papers that are free to read on the publisher's
+site (`open`, `no_derivatives`, `free_to_read`) even when our viewer can't
+show them.
+
+| level | licence | free to read at the publisher | access here |
+|---|---|---|---|
+| `open` | CC BY, BY-SA, BY-NC, BY-NC-SA, CC0, public domain | yes | full |
+| `no_derivatives` | CC BY-ND, BY-NC-ND | yes | limited |
+| `free_to_read` | none found; OA status gold, green, hybrid or bronze | yes | limited |
+| `restricted` | none found; closed or no status | no | limited |
 
 - **Limited**, on the API: metadata, the abstract, and the first matched
   sentence cut to at most 200 bytes around the keyword
   (`--max-anon-snippets 1`, `--max-anon-snippet-chars 200`). `/annotate`
-  keeps offsets, categories and sections but blanks sentence text and matched
-  terms.
+  blanks sentence text but returns the annotations in full (offsets,
+  categories, matched terms) and the sections.
+  `get_category_matches_document_fulltext` is not gated: it returns matched
+  words, not running text.
 - **BY-NC** counts as reusable because MaizeGDB is non-commercial.
-- **NoDerivatives.** Verbatim copies are licensed, so sentences are shown. An
-  annotated full-text view is arguably an adaptation, so there is no viewer,
-  and the API treats these papers as closed, because `/annotate` *is* the
-  annotated full text.
-- **Abstracts** are public on PubMed and are shown for every paper.
+- **NoDerivatives** papers are limited. Verbatim copies are licensed, but an
+  annotated full-text view, or a selection of excerpts, is arguably an
+  adaptation. Treating them like unlicensed papers keeps one rule, the same in
+  the GUI and the API.
+- **Abstracts** are public on PubMed and are shown in full for every paper,
+  including matching abstract sentences. Elsevier's snippet limit excludes
+  bibliographic metadata.
 - **Ontology annotations** (which genes, GO/PO/TO terms a paper mentions) are
-  facts extracted from the paper, not its text, and are shown for every paper.
-- **Every result links to the DOI**, as Elsevier and IOP require.
+  facts extracted from the paper, not its text, and are shown for every paper,
+  in the GUI and the API. Elsevier's limit excludes "text entity matches", and
+  IOP leaves TDM output to the user.
+- **Figures** are shown only in the viewer, so only for `open` papers. Wiley
+  requires permission for images (clause 5).
+- **Every result links to the DOI**, as Elsevier, IOP and Wiley require.
+- **Why 200 characters for every paper without a reuse licence.** It is the
+  only snippet limit a publisher has put in writing (Elsevier), and it is about
+  what search engines show for closed papers (e.g. Google Scholar). Where no
+  licence or agreement applies, as for most `free_to_read` papers, the basis is
+  fair use (17 U.S.C. §107), and a short window around the match, with a DOI
+  link, is the conservative reading. A publisher agreement that says less
+  (OUP, IOP; see below) still binds ISU for papers mined under it.
 
 ## Where the licence comes from
 
@@ -139,16 +166,64 @@ These apply to papers we mined under ISU's subscriptions, i.e. the
 - OUP is the largest publisher among the gated papers, so ask OUP directly,
   with ISU's licence agreement in hand.
 
-**Springer Nature, Wiley, Taylor & Francis**: no public snippet terms were
-looked up here. Ask them.
+**Wiley** — [TDM resources for libraries](https://onlinelibrary.wiley.com/library-info/resources/text-and-datamining)
+(text as quoted from that page on 2026-12-02; the page refuses automated
+fetches, so it was not re-checked here)
+- "Publications or analyses resulting from TDM of Wiley Content may include
+  brief quotations from the original text as permitted under Section 107 or
+  108 of the 1976 United States Copyright Act in the United States, or as
+  permitted by other applicable national copyright laws internationally. Any
+  such extracts, as well as bibliographic metadata, must cite the original
+  Wiley Content in the form of a DOI link. Permission to reproduce images
+  shall be required in accordance with clause 5."
+- So no fixed length, but quotations are allowed within fair use, with a DOI
+  link. Our 200-character window with a DOI link fits. Figures of gated
+  papers are not shown.
+- ISU's licence allows non-commercial TDM, and Wiley issues an API key at no
+  extra cost.
+- Wiley is most of the gated content: about 2,800 of the new subscription
+  papers (Wiley plus *Crop Science* and *Agronomy Journal*, `10.2135` and
+  `10.2134`), and 334 in MaizeOpenAccess.
+
+**ISU library agreements** (library summary, 2026-12)
+- **OUP**: a copy may be made only for the Authorised User's own
+  non-commercial TDM, and is "not transferred to any other person" (2.2.6.3).
+  Results must be acknowledged when published. Anything beyond that needs
+  whitelisting via Data.Mining@oup.com. Public snippets aren't clearly
+  covered, so ask.
+- **IOP**: no "systematic or substantive extracting of the Publications for
+  the purposes of creating a product or service for use by third parties"
+  (45.1). TDM Output (indexes, extracted entities) belongs to the users.
+  There are no IOP papers in the corpus.
+- **Elsevier**: TDM of subscribed content "via the Elsevier APIs" for
+  non-commercial purposes. ISU subscribes to only some journals.
+- **Springer Nature**: non-commercial TDM of subscribed products. Contact
+  tdm@springernature.com. ISU subscribes to only some journals.
+- **Taylor & Francis**: no agreed terms. TDM is allowed on subscribed
+  content, and T&F asks for a project description. ISU subscribes to only
+  some journals.
+- **ACS**: no TDM rights. ACS sells TDM as a separate product. The corpus has
+  4 ACS papers, all from open-access sources. Unless one has a CC licence,
+  leave it out rather than show snippets.
+- **RSC**: TDM allowed for research. Contact the account rep (David Creek,
+  CreekD@rsc.org).
 
 ## Still to do (outside the code)
 
-- **Ask publishers.** OUP, Wiley, Springer Nature and T&F: confirm that a
+- **Ask publishers.** OUP, Springer Nature and T&F (Wiley's terms now cover
+  it, see above): confirm that a
   200-character snippet with a DOI link, shown on a non-commercial USDA-ARS
   resource, is within ISU's TDM licence. Say in each request that the
   licensee is ISU, the miner is an ISU user, and the output goes to MaizeGDB.
   The ISU library offered to coordinate.
+- **Public host not gated (checked 2026-12-02).** The API at
+  textpresso.maizegdb.org returned every sentence of `restricted` and
+  `free_to_read` papers to a request with no key, and no `open_access` field,
+  so it runs without the manifest. Deploy the manifest and a current
+  `textpressoapi` build there, then restart both services. The legacy UI at
+  `/tpc` grants access per corpus only (`literaturepermissions`), so it can't
+  apply this rule. It must not show MaizeLicensed, or the gated MaizeOpenAccess
+  papers, to anonymous users.
 - **Closed full text on the server.** CAS files of `restricted` and
   `free_to_read` papers sit on the Textpresso server, which runs at MaizeGDB.
   Elsevier's current terms want written permission for third-party hosting
