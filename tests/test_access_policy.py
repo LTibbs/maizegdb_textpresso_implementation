@@ -7,6 +7,7 @@ Covers:
   - fetch_licenses: Crossref licences must be CC, for the version of record, in force;
     JATS licences are read only from the paper whose DOI was asked for.
   - build_oa_manifest: only reusable licences are listed open, default closed.
+  - label_access_csv: the shipped table's access_level column matches the policy.
 """
 
 import csv
@@ -32,6 +33,7 @@ def _load(name, *parts):
 policy = _load("access_policy", "textpresso_classifiers", "access_policy.py")
 fetch_licenses = _load("fetch_licenses", "bin", "fetch_licenses.py")
 build_oa_manifest = _load("build_oa_manifest", "bin", "build_oa_manifest.py")
+label_access_csv = _load("label_access_csv", "bin", "label_access_csv.py")
 
 
 class TestNormalizeLicense(unittest.TestCase):
@@ -173,6 +175,32 @@ class TestBuildOaManifest(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 lines = [l for l in f.read().splitlines() if l and not l.startswith("#")]
         self.assertEqual(lines, ["@default closed", "10.1_a\topen", "10.1_d\topen"])
+
+
+class TestAccessCsvLabels(unittest.TestCase):
+    """The access_level column in the shipped table must match access_policy."""
+
+    ACCESS_CSV = os.path.join(_ROOT, "sorghumbase_textpresso_implementation", "metadata",
+                              "MaizeOpenAccess_access.csv")
+
+    def test_label_appends_column(self):
+        rows = [{"doi": "10.1_a", "oa_status": "gold", "epmc_license": "cc by-nd", "license": ""},
+                {"doi": "10.1_b", "oa_status": "closed", "epmc_license": "", "license": "",
+                 "access_level": "open"}]   # a stale label is overwritten
+        fields = label_access_csv.label(rows)
+        self.assertEqual(fields[-1], "access_level")
+        self.assertEqual([r["access_level"] for r in rows], ["no_derivatives", "restricted"])
+
+    def test_shipped_table_is_current(self):
+        with open(self.ACCESS_CSV, encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertIn("access_level", rows[0], "run bin/label_access_csv.py")
+        stale = [(r["doi"], r["access_level"], label_access_csv.row_level(r))
+                 for r in rows if r["access_level"] != label_access_csv.row_level(r)]
+        self.assertEqual(stale, [], f"{len(stale)} access_level values disagree with "
+                         "access_policy.py (doi, in table, policy): run bin/label_access_csv.py "
+                         "--access-csv sorghumbase_textpresso_implementation/metadata/"
+                         "MaizeOpenAccess_access.csv")
 
 
 if __name__ == "__main__":

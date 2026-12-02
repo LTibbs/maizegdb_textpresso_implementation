@@ -9,7 +9,8 @@
 Run after bin/build_access_csv.py. Rewrites --access-csv in place (or to
 --out) with two columns added: license (normalised by
 access_policy.normalize_license: cc-by, cc-by-nc-nd, cc0, public-domain, ...,
-or empty) and license_source. Sources, first hit wins:
+or empty) and license_source, plus access_level (bin/label_access_csv.py).
+Sources, first hit wins:
 
   epmc       the access table's epmc_license (Europe PMC, from the pipeline)
   unpaywall  the papers CSV's license column (Unpaywall's best OA location)
@@ -56,6 +57,7 @@ def _load(name, path):
 
 policy = _load("access_policy", os.path.join(_BIN, "..", "textpresso_classifiers", "access_policy.py"))
 jats_italics = _load("jats_italics", os.path.join(_BIN, "jats_italics.py"))
+label_access_csv = _load("label_access_csv", os.path.join(_BIN, "label_access_csv.py"))
 
 CROSSREF = "https://api.crossref.org/works/"
 _XLINK = "{http://www.w3.org/1999/xlink}href"
@@ -208,9 +210,10 @@ def main():
     for row, (code, source) in zip(rows, found):
         row["license"], row["license_source"] = code, source
         counts[source or "none"] += 1
-        counts[policy.access_level(row.get("oa_status"), code)] += 1
+    fields = label_access_csv.label(rows)   # access_level, for people reading the table
+    for row in rows:
+        counts[row["access_level"]] += 1
 
-    fields = list(rows[0].keys()) if rows else []
     out = args.out or args.access_csv
     with open(out, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")

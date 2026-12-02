@@ -253,3 +253,14 @@ python3 bin/build_oa_manifest.py \
 
 The manifest defaults to `closed`, so a paper added to the corpus is gated
 until it is in the access table.
+
+The access table's last column, `access_level`, records each paper's level
+(`open`, `no_derivatives`, `free_to_read`, `restricted`) so it can be read
+without running the code. `fetch_licenses.py` writes it; after changing
+`access_policy.py` alone, refresh it offline with
+`python3 bin/label_access_csv.py --access-csv sorghumbase_textpresso_implementation/metadata/MaizeOpenAccess_access.csv`.
+`tests/test_access_policy.py` fails while the column disagrees with the
+policy. The GUI and `build_oa_manifest.py` still compute the level from
+`oa_status` and `license`. The labels stay out of the API manifest on
+purpose: its parsers know only open/closed and would read any other word on
+an accession line as open.
