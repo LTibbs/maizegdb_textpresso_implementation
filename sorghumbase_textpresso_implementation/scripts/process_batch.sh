@@ -254,12 +254,14 @@ if [[ -n "$SRC_PDF_DIR" ]]; then
   if [[ "$DRY_RUN" == "1" ]]; then
     echo "  (dry-run) would stage ${#pdfs[@]} PDF(s) into ${RAW_PDF}/<acc>/<acc>.pdf"
   elif [[ -n "$RAW_PDF_HOST" ]]; then
-    # Fast path: write straight to the bind mount.
+    # Fast path: write straight to the bind mount. Hard-link when the source
+    # is on the same filesystem (no second copy of every PDF on disk; -L
+    # follows a symlinked source to the real file), else copy.
     mkdir -p "$RAW_PDF_HOST"
     for pdf in "${pdfs[@]}"; do
       acc="$(basename "$pdf")"; acc="${acc%.pdf}"; acc="${acc%.PDF}"
       mkdir -p "$RAW_PDF_HOST/$acc"
-      cp -f "$pdf" "$RAW_PDF_HOST/$acc/$acc.pdf"
+      ln -fL "$pdf" "$RAW_PDF_HOST/$acc/$acc.pdf" 2>/dev/null || cp -f "$pdf" "$RAW_PDF_HOST/$acc/$acc.pdf"
     done
   else
     # Portable path: build the nested tree once, then a single docker cp.

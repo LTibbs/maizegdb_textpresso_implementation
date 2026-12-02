@@ -51,7 +51,12 @@ for dir in "$CAS1"/*/; do
   [[ -d "$src" ]] || { noraw=$((noraw+1)); continue; }
   dst="${CAS1}/${acc}/images"
   mkdir -p "$dst"
+  # Hard links (same filesystem): these are never modified, so sharing the
+  # raw_files copy halves their disk use. JPEGs below stay copies, because
+  # cmykinverter rewrites them in place.
   find "$src" -maxdepth 1 -type f \( -iname '*.gif' -o -iname '*.tif' -o -iname '*.png' \) \
+      -exec cp -n -l -t "$dst" {} + 2>/dev/null \
+    || find "$src" -maxdepth 1 -type f \( -iname '*.gif' -o -iname '*.tif' -o -iname '*.png' \) \
       -exec cp -n -t "$dst" {} +
   # cmykinverter aborts on a .jpg that is not a JPEG (pdfimages writes a few),
   # and an abort skips writing cmyk.index, so the JPEGs it had already
