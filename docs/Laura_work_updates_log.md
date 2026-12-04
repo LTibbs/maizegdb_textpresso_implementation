@@ -6447,3 +6447,143 @@ no licence in any source are treated as not republishable.
   `fetch_licenses.py` → `build_oa_manifest.py`, then restart both API
   services (commands in `ACCESS_POLICY.md`). Re-running also picks up delayed
   licences that have since started.
+
+## Update log — 2026-12-01 to 2026-12-02: full-corpus ingest started (MaizeOpenAccess in batches, backed up to Atlas); XML-only papers; disk space; repos and image synced
+
+**Scope.** 12,991 unique maize papers on disk in WSL
+(`~/maize_pipeline/pipeline/{pdfs,pdfs_new_2026102*,pdfs_closed_20261029}`);
+`MaizeAll_papers.csv` there undercounts, so the sets were counted from disk.
+3,299 are already in MaizeOpenAccess. The 9,692 new papers all matched a
+metadata row (`.data/imports/metadata/MaizeAll_new_20261201_papers.csv`).
+Decided:
+- New open-access papers join **MaizeOpenAccess** (3,845 PDF + 430 XML-only).
+- Licensed papers go to a new corpus, **MaizeLicensed** (3,477 PDF + 1,940 XML-only; 12 bad XML files skipped, from `short_xml_flags_20261029.csv`).
+- PDFs come first in each set, XML-only papers second. One set at a time: OA, then licensed.
+
+### XML-only papers (commit `ba00c01`)
+
+- **`textpresso_classifiers/elsevier_jats.py`:** maps Elsevier TDM XML to JATS.
+  - Structured `ce:sections` papers (894 closed, 72 OA) keep full IMRaD sections, tables, formulas, back matter and references.
+  - OCR `rawtext` papers (1,034 closed, 19 OA) are split into blocks; short known headings open sections, and 441 of the 1,034 get none.
+- **`bin/stage_publisher_xml.py`:** writes `<acc>.nxml.gz`, `<acc>.jats.json` and, for Elsevier, the source XML into `raw_files/xml/<corpus>/<acc>/`. A status TSV records kind, characters and sections. On the whole set every file converted except the 12 skipped. Titles keep some footnote-marker noise.
+- **`process_batch.sh`:**
+  - `-L ACC_FILE` restricts a run to a list of accessions. Without it, annotate re-annotates the whole corpus, because its newer-than check is always true for the fresh symlink tree.
+  - Papers with JATS and no PDF are processed too: no figures, and a `.bib` from the metadata CSV.
+
+### Disk space (C: is the only drive; the WSL disk lives on it)
+
+- **C: reached 0 GB during the first OA run**, and WSL threw I/O errors. Everything was stopped and WSL shut down; `dmesg` showed no ext4 errors afterwards.
+- **Freed inside WSL:**
+  - Deleted `handoff/maizeoa-20260910T142153Z.tgz` (9.7 GB) and `handoff/maizeopenaccess-20261015.tgz` (22 GB).
+  - Deleted `luceneindex/tpcas-1/tpcas-2.pre-20261022` (~5.8 GB).
+  - Hard-link dedup of identical files between `raw_files` and `tpcas-1` saved 35.8 GB.
+- **That space only reached C: after compaction.** The WSL `ext4.vhdx` was flagged sparse, so `diskpart compact` refused it, and `fstrim` returned only ~1.4 GB. Clearing the sparse flag (`fsutil sparse setflag ... 0`) and then compacting shrank the file from 320.9 GB to 253 GB, leaving 73.5 GB free on C:.
+- **Later drops on C:** Windows' `pagefile.sys` grew to 43 GB during the image build, and Docker holds ~52 GB reclaimable (old images and build cache). Docker will be pruned, then its vhdx compacted, the next time it is down.
+- **Hard links from now on (commit `1366484`):** `process_batch.sh` links staged PDFs (`ln -fL`) and `stage_cas1_images.sh` links gif/tif/png into `tpcas-1/<acc>/images`. JPEGs stay copies, because `cmykinverter` rewrites them in place.
+- **Safety:** `~/ingest_20261201/watchdog.sh` stops the ingest (STOP file, kills the workers) below 10 GB free on C:.
+
+### Versions: GitHub, Windows, WSL and the container brought into line
+
+- **WSL `agr_textpresso`** was on the old `maizegdb/maize-textpresso-fixes` branch (Nov 2); `main` is strictly newer, so the clone was moved to `main`. That also brought `.data/open_access_manifest.tsv` into the live data dir. The WSL implementation clone was 2 commits behind; both clones now match GitHub.
+- **The container (built Oct 22) lacked four things on `main`:**
+  - the Dec 1 gene-spelling lexica script (`CreateLexica.bash` + `gene_variants.tsv`);
+  - TjTokenizer's figure annotations for JATS papers;
+  - the `IndexManager` fix for more than 1,024 categories;
+  - the API's 200-byte anonymous snippets.
+- **The "End" fix was already active** (0 `End` terms in `to_annot`).
+- **The open-access run was stopped** before annotation and restarted after the rebuild, so all of its papers are annotated with the current lexica. (While the new lexica script was being installed, a failed copy briefly left `CreateLexica.bash` empty in the old container; it was restored from `main` at once.)
+- **Image rebuilt from `main`** (`aa56bd8`, which adds `.data` to `.dockerignore` so the build can't send the data dir as context) and the container recreated. Verified:
+  - TjTokenizer emits `textpresso.image`;
+  - `abp1` matches `ABP1|Abp1|ZmAbp1|Zmabp1`;
+  - all 12 ontologies are present;
+  - the hand-installed `cas_annotate` Python already matched `main`.
+- **`generate_pdf_bib.py` must be re-copied after every image rebuild** (setup doc step 7); `process_batch.sh` aborts without it.
+- **`af5e303` (Dec 2, from the access-gating session)** shows annotations for every paper and starts the annotate server on boot. It is serving-only, so it isn't in the current image. Until the next rebuild, start the annotate server by hand after any container restart:
+  `docker exec -d agr-textpresso-textpresso-1 bash -c "nohup python3 /usr/local/textpresso/cas_annotate/cas_annotate_server.py >> /data/textpresso/textpressoapi_data/cas_annotate.log 2>&1"`.
+
+### Batches, uploaded to Atlas and then trimmed locally
+
+- **Run dir:** `~/ingest_20261201/` in WSL.
+- **Batches:** OA papers in five batches (`batches/oa_b1..b5`: 892, 918, 996 and 1,039 PDFs, then the 430 XML-only papers).
+  - `run_batch.sh` processes one batch, waiting first until the lexica pass (ontology list plus gene spellings).
+  - `chain.sh` runs the batches in order, with at most two on disk at once.
+  - `uploader.sh` → `upload_batch.sh` streams each finished batch to Atlas as `/90daydata/maizegdb/ltibbs/Textpresso/MaizeOpenAccess_b<N>_20261202.tar` (+ `.tar.md5`, `.accessions.txt`). There is no local tarball, and the md5 is checked on both ends.
+  - On a match, `delete_batch.sh` removes the batch's `raw_files/pdf/<acc>` (page text and figures; the PDF is a hard link to `~/maize_pipeline`) and `tpcas-1/<acc>/images`. CAS-1, CAS-2 (+ `.bib`) and `raw_files/xml` stay for indexing.
+- **Transfers:** they go through the data transfer node `atlas-dtn-1`, not the login node, using the Windows `ssh.exe` and its step certificate. Scripts check the certificate's `ValidBefore` first and wait rather than start the eAuth browser flow. `ssh.exe` started from WSL dies when the `wsl.exe` that launched it exits, so the uploader runs under a long-lived `wsl.exe`. A separate `backup_queue.sh` uploads the `~/maize_pipeline` sources and the original 3,299 papers' raw files (upload only, nothing deleted).
+- **`/90daydata` is purged after 90 days**; the tars are to be moved to Juno via Globus (Laura).
+- **Status at writing (2026-12-02 ~16:45 UTC):** OA batch 1 is annotating; nothing has been uploaded yet.
+
+### Still to do
+
+- **OA batches 1–5:** let the chain finish. Each upload pauses when the SCINet certificate is within an hour of expiry (the current one ends 2026-12-03 01:11 CST) and resumes within 10 minutes of the next sign-in.
+- **Re-annotate the original 3,299** from their existing CAS-1, so they get the Dec 1 gene spellings and the "End" fix; their CAS-2 date from Oct 23 and Nov 2. Then back them up.
+- **`cmykinverter` aborted** on a corrupt JPEG in `10.1006_dbio.1996.8452` (one of the originals) during image staging; that paper's figures may be half-inverted.
+- **Licensed set:** the same batch steps into MaizeLicensed (3,477 PDF + 1,940 XML). Its papers with both JATS and a PDF need the rebuilt TjTokenizer, which is now in place.
+- **When all ingest is done:**
+  - Rebuild the image from `main` (picks up `af5e303`), recreate the container and redeploy `generate_pdf_bib.py`.
+  - Index both corpora from CAS-2 (`index -C /data/textpresso/tpcas-2 -i /data/textpresso/luceneindex`).
+  - Add MaizeLicensed to `literaturepermissions`.
+  - Re-run `build_access_csv.py` → `fetch_licenses.py` → `build_oa_manifest.py` (new papers are gated as restricted until then).
+  - Restart `textpressoapi` and the annotate server.
+- **Docker cleanup:** prune Docker and compact its vhdx the next time Docker is down (approved).
+
+## Update log — 2026-12-02: access labels written into the access table (commit `fbf8e16`)
+
+**Why.** Collaborators had no file on GitHub listing each paper's access level
+(`open`, `no_derivatives`, `free_to_read`, `restricted`). The levels were
+only ever computed at run time from `oa_status` and `license` by
+`textpresso_classifiers/access_policy.py`. The API manifest lists only the
+open papers, so it can't show the other three.
+
+**Decided: CSV only, not the manifest.** Both manifest parsers
+(`textpressoapi/access_control.h` and `access.py`) know only open/closed
+words, and read any other word on an accession line as **open**. Writing
+`no_derivatives` there would serve those 271 papers in full to anonymous
+users. The manifest stays a strict open/closed list.
+
+**What changed:**
+- `MaizeOpenAccess_access.csv` has a new last column, `access_level`: open 1,499, no_derivatives 271, free_to_read 1,378, restricted 151 (3,299 papers). No other values changed.
+- `bin/fetch_licenses.py` writes the column, so the normal rebuild (`build_access_csv.py` → `fetch_licenses.py` → `build_oa_manifest.py`) keeps it current.
+- New `bin/label_access_csv.py` refreshes the column offline after a change to `access_policy.py` alone.
+- `tests/test_access_policy.py` fails, naming the papers, while any label disagrees with the policy (checked by altering one row on purpose).
+- `docs/ACCESS_POLICY.md` describes the column and why it stays out of the manifest.
+
+**Unchanged:** the GUI and `build_oa_manifest.py` still compute the level
+themselves; the column is a readable copy. The manifest rebuilt from the new
+table is identical to `agr_textpresso/.data/open_access_manifest.tsv`
+(last committed 2026-11-03), so nothing needed redeploying.
+
+
+## Update log — 2026-12-03: full-corpus handoff — what changed since the 2026-10-22 build
+
+Moved here from `HANDOFF_FULL_CORPUS_20261203.md`, which now keeps only a
+short summary for the operator.
+
+- **Gene lexicon (Dec 1):**
+  - adds case and Zm-prefix spellings (e.g. `ZmAbp1` now matches *abp1*);
+  - the English word "End" is no longer annotated as a gene.
+- **JATS figures:** for JATS-built papers, figures are placed in the text at tokenization, so
+  `add_jats_figures.py` (Nov 2 handoff) is no longer needed.
+- **Access policy (Dec 2):**
+  - the API and `/annotate` gate per paper from `open_access_manifest.tsv`;
+  - annotations are shown for every paper;
+  - the annotate server starts on boot.
+- **Abstracts (Dec 3):** 6,062 papers that had none now have their real abstract: Crossref 3,691,
+  publisher XML 1,504, Elsevier Article API 395, Europe PMC 268, the text under the paper's own "Abstract"
+  heading 202, OpenAlex 2 (checked against the paper text).
+  - They are in the `.bib` files, so the API's Abstract scope finds them, and in the `*_papers.csv` tables.
+    `abstract_backfill.tsv` records the source of each.
+  - **Rule:** only a paper's real abstract is used, never an end-of-paper Summary, a first paragraph or a
+    figure legend. An "Abstract" heading counts anywhere; "Summary"/"Synopsis" only in the first 25% of
+    the text.
+  - 1,353 papers still have none (MaizeOpenAccess 36, MaizeFreeToRead 416, MaizeLicensed 901), mostly
+    pre-1970 papers, notes, letters and registrations that never had one. They stay empty.
+  - The 202 abstracts taken from the paper text come from PDF/OCR text and may have small OCR artifacts.
+  - Nothing for the operator to run: the `.bib` files and the index in the delta already carry them.
+    `bin/backfill_abstracts.py` and `bin/patch_bib_abstracts.py` matter only if you regenerate `.bib`
+    files from the CSVs or backfill a future batch.
+- **Metadata (Dec 3):** fixed years (e.g. `10.1534_genetics.119.302892` was 220, now 2020; `1998.0` style
+  years are now `1998`) and journal names.
+- **OCR (Dec 3):** the 152 old scans that had no text layer were OCR'd, so every paper now has sentences.
+  17 papers whose text layer was garbled (Japanese, Chinese or French read as English) were re-OCR'd in
+  their language; their stray gene hits are gone.
