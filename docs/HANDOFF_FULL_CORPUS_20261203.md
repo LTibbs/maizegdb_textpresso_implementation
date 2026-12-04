@@ -105,7 +105,7 @@ If `$DATA/tpctools/` exists, it is a stale copy that cron runs; remove it (see t
 ## 2. Update both repos and rebuild the image
 
 ```bash
-cd $AGR  && git status --short && git switch main && git pull     # 479575f or later
+cd $AGR  && git status --short && git switch main && git pull     # 745c259 or later
 cd $IMPL && git status --short && git switch master && git pull   # 56ad9a3 or later
 cd $AGR && docker compose build textpresso
 docker compose up -d --force-recreate textpresso
