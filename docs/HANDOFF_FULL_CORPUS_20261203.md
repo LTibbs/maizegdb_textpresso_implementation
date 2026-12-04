@@ -1,18 +1,5 @@
 # Load the full maize corpus (2026-12-03)
 
-> **DRAFT. Laura: resolve these items and delete this box.** (Updated 2026-12-04 for the Dec 3 delta.)
->
-> - [ ] Commit and push, in `maizegdb_textpresso_implementation` (full list and the files to leave out:
->   `~/ingest_20261201/PLAN.md`, E4):
->   - `bin/move_to_corpus.py`, `bin/patch_bib_abstracts.py`, `bin/backfill_abstracts.py` (new);
->   - `scripts/process_batch.sh` (modified);
->   - `MaizeOpenAccess_{papers,access}.csv` (modified);
->   - `MaizeFreeToRead_{papers,access}.csv`, `MaizeFreeToRead_accessions.txt`, `abstract_backfill.tsv` (new);
->   - `MaizeLicensed_{papers,access}.csv` (new).
-> - [ ] Commit and push, in `agr_textpresso`: `.data/open_access_manifest.tsv` (the 3,824 open papers) and
->   `tpctools/07cas1tocas2.sh` (the wait fix).
-> - [ ] After the push, put the commit hashes in step 2.
-
 For the machine serving `textpresso.maizegdb.org`. This replaces the 3,299-paper MaizeOpenAccess corpus
 with three corpora, split by whether we may republish the full text:
 
@@ -118,8 +105,8 @@ If `$DATA/tpctools/` exists, it is a stale copy that cron runs; remove it (see t
 ## 2. Update both repos and rebuild the image
 
 ```bash
-cd $AGR  && git status --short && git switch main && git pull     # af5e303 or later
-cd $IMPL && git status --short && git switch master && git pull
+cd $AGR  && git status --short && git switch main && git pull     # 479575f or later
+cd $IMPL && git status --short && git switch master && git pull   # 56ad9a3 or later
 cd $AGR && docker compose build textpresso
 docker compose up -d --force-recreate textpresso
 ```
