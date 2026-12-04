@@ -186,8 +186,9 @@ fi
 # No competing pipeline / stale locks
 # tpso/generatelexicalvariations: the lexica a container builds at start-up
 # (initialize.sh -l, in the background); annotating before they finish uses a
-# partial lexicon
-BUSY="$(dexec "ps -eo args | grep -E 'run_tpc_pipeline|articles2cas|runAECpp|create_single_index|indexmerger|tpso|generatelexicalvariations' | grep -v grep || true")"
+# partial lexicon. Zombies (state Z, e.g. a crashed runAECpp re-parented to a
+# PID 1 that never reaps) are not running and can't be killed, so ignore them.
+BUSY="$(dexec "ps -eo stat=,args= | awk '\$1 !~ /^Z/' | grep -E 'run_tpc_pipeline|articles2cas|runAECpp|create_single_index|indexmerger|tpso|generatelexicalvariations' | grep -v grep || true")"
 [[ -z "$BUSY" ]] || die "another pipeline process is running in the container:\n$BUSY"
 LOCKS="$(dexec "find ${BASE}/tmp -maxdepth 1 -iname '*.lock' 2>/dev/null || true")"
 if [[ -n "$LOCKS" ]]; then
