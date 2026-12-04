@@ -182,12 +182,15 @@ three, `no_derivatives` (CC BY-ND / BY-NC-ND), `free_to_read` (open access
 with no licence) and `restricted` (closed), get no viewer, the matching
 abstract sentences and one body excerpt of at most 200 characters. The
 Access filter still offers all four, so users can find papers that are free
-to read on the publisher's site. The table
-is `sorghumbase_textpresso_implementation/metadata/MaizeOpenAccess_access.csv`
-(columns `doi`, `oa_status`, `epmc_license`, `license`; all 3,299
-MaizeOpenAccess papers), which works with no setup. `TEXTPRESSO_GUI_OA_MANIFEST`
-points it at another CSV with `doi`, `oa_status` and `license` or
-`epmc_license` columns.
+to read on the publisher's site. The levels come from every
+`*_access.csv` in `sorghumbase_textpresso_implementation/metadata/`, one per
+corpus (`MaizeOpenAccess`, `MaizeFreeToRead`, `MaizeLicensed`; columns `doi`,
+`oa_status`, `epmc_license`, `license`), which works with no setup.
+`TEXTPRESSO_GUI_OA_MANIFEST` overrides this with a CSV, a directory (every
+`*_access.csv` in it), or several of either separated by `:` (`;` on
+Windows). Each CSV needs `doi`, `oa_status` and `license` or `epmc_license`
+columns. A DOI listed in more than one table gets its most restrictive
+level, and a paper in no table is `restricted`.
 
 The **Access** checkboxes under Advanced (next to Corpora) send
 `access: [levels]` to `/api/search`; omitted means all. The filter runs on
@@ -281,12 +284,12 @@ export TEXTPRESSO_OBO_CLASS_MAP=$DATA/italics/obo_short_form_classes.json
 export TEXTPRESSO_ENGLISH_GENE_FORMS=$DATA/italics/english_gene_forms.json           # english-word gene rule
 export TEXTPRESSO_CATEGORY_INDEX=<agr_textpresso>/textpressoapi/category_index.py     # broader-term collapse and
 export TEXTPRESSO_OBO_DIR=$DATA/obofiles4production                                  # the abbreviation case check
-# access levels: the licence table (the default; shown so an override can't drift)
-export TEXTPRESSO_GUI_OA_MANIFEST=<this repo>/sorghumbase_textpresso_implementation/metadata/MaizeOpenAccess_access.csv
+# access levels: every per-corpus licence table (the default; shown so an override can't drift)
+export TEXTPRESSO_GUI_OA_MANIFEST=<this repo>/sorghumbase_textpresso_implementation/metadata
 ```
 
-Point `TEXTPRESSO_GUI_OA_MANIFEST` only at a CSV with a `license` column, such
-as the access table. `download_manifest.csv` has only `epmc_license`, so it
+Point `TEXTPRESSO_GUI_OA_MANIFEST` only at CSVs with a `license` column, such
+as the access tables. `download_manifest.csv` has only `epmc_license`, so it
 misses the Unpaywall, Crossref and JATS licences, and papers that should be
 `open` show as `free_to_read`.
 

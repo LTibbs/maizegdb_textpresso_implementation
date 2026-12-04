@@ -416,14 +416,17 @@ MAX_CANDIDATES = int(os.environ.get("TEXTPRESSO_GUI_MAX_CANDIDATES", "2000"))
 # Limited = access_policy's limited snippets: the matching abstract sentences
 # plus one body window of at most 200 characters (_limited_snippets).
 #
-# The table is metadata/MaizeOpenAccess_access.csv in this repo: oa_status
-# and epmc_license from the pipeline's download_manifest.csv
+# The tables are the per-corpus metadata/<Corpus>_access.csv files in this
+# repo (MaizeOpenAccess, MaizeFreeToRead, MaizeLicensed), all read and
+# merged: oa_status and epmc_license from the pipeline's download_manifest.csv
 # (bin/build_access_csv.py), plus a license column bin/fetch_licenses.py fills
-# from Europe PMC, Unpaywall, Crossref and PMC JATS. Rebuild both when the
-# corpus changes. TEXTPRESSO_GUI_OA_MANIFEST names another table -- any CSV
-# with doi, oa_status and license (or epmc_license) columns. Deliberately not
-# TEXTPRESSO_OA_MANIFEST: the API sidecars read that name as a different file
-# (the whitespace-separated TSV build_oa_manifest.py writes).
+# from Europe PMC, Unpaywall, Crossref and PMC JATS. Rebuild them when the
+# corpus changes. TEXTPRESSO_GUI_OA_MANIFEST overrides this: a CSV file, a
+# directory (every *_access.csv in it), or several of either separated by
+# os.pathsep -- any CSV with doi, oa_status and license (or epmc_license)
+# columns. A DOI listed in several tables gets the most restrictive level.
+# Deliberately not TEXTPRESSO_OA_MANIFEST: the API sidecars read that name as
+# a different file (the whitespace-separated TSV build_oa_manifest.py writes).
 #
 # Ontology annotations are never gated (separate /api/annotate call, which
 # returns only per-ontology summaries). If the table can't be read, every
@@ -432,31 +435,52 @@ MAX_CANDIDATES = int(os.environ.get("TEXTPRESSO_GUI_MAX_CANDIDATES", "2000"))
 # Once the API gates, it limits non-open papers for clients without a key, so
 # this backend sends $TPC_API_KEY (tpc.DEFAULT_API_KEY) and applies its own
 # limits here; without a key the API's limit and this one both apply.
-OA_MANIFEST = Path(os.environ.get(
+OA_MANIFEST = os.environ.get(
     "TEXTPRESSO_GUI_OA_MANIFEST",
-    REPO_ROOT / "sorghumbase_textpresso_implementation" / "metadata" / "MaizeOpenAccess_access.csv"))
+    str(REPO_ROOT / "sorghumbase_textpresso_implementation" / "metadata"))
 _OA_STATUSES = None  # accession-form DOI -> (Unpaywall oa_status, licence)
 _OA_LOCK = threading.Lock()
 
 MAX_SNIPPETS = 8  # FULL_SNIPPET_LEVELS ("open"); the others get _limited_snippets()
 
 
+def _oa_manifest_files() -> List[Path]:
+    """The access tables OA_MANIFEST names: files as given, directories expanded."""
+    files = []
+    for entry in filter(None, OA_MANIFEST.split(os.pathsep)):
+        p = Path(entry)
+        files.extend(sorted(p.glob("*_access.csv")) if p.is_dir() else [p])
+    return files
+
+
 def _load_oa_statuses() -> dict:
     global _OA_STATUSES
+    # Lower = more restrictive; a DOI in several tables keeps its strictest level.
+    strictness = {lvl: i for i, lvl in enumerate(reversed(access_policy.LEVELS))}
     with _OA_LOCK:
         if _OA_STATUSES is None:
             table = {}
-            try:
-                with open(OA_MANIFEST, encoding="utf-8", errors="replace", newline="") as f:
-                    for row in csv.DictReader(f):
-                        if row.get("doi"):
-                            licence = access_policy.normalize_license(
-                                row.get("license") or row.get("epmc_license"))
-                            table[_abstract_key(row["doi"])] = (
-                                (row.get("oa_status") or "").strip().lower(), licence)
-            except OSError as e:
-                print(f"  [WARNING: OA manifest not readable ({e}); treating every paper as "
-                      f"restricted -- set TEXTPRESSO_GUI_OA_MANIFEST]", file=sys.stderr)
+            files = _oa_manifest_files()
+            if not files:
+                print(f"  [WARNING: no access table found at {OA_MANIFEST!r}; treating every "
+                      f"paper as restricted -- set TEXTPRESSO_GUI_OA_MANIFEST]", file=sys.stderr)
+            for path in files:
+                try:
+                    with open(path, encoding="utf-8", errors="replace", newline="") as f:
+                        for row in csv.DictReader(f):
+                            if not row.get("doi"):
+                                continue
+                            info = ((row.get("oa_status") or "").strip().lower(),
+                                    access_policy.normalize_license(
+                                        row.get("license") or row.get("epmc_license")))
+                            key = _abstract_key(row["doi"])
+                            old = table.get(key)
+                            if old is None or (strictness[access_policy.access_level(*info)]
+                                               < strictness[access_policy.access_level(*old)]):
+                                table[key] = info
+                except OSError as e:
+                    print(f"  [WARNING: access table {path} not readable ({e}); its papers "
+                          f"are treated as restricted]", file=sys.stderr)
             _OA_STATUSES = table
         return _OA_STATUSES
 

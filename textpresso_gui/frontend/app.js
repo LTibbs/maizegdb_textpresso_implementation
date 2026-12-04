@@ -170,21 +170,18 @@
     }
   }
 
-  // Default to MaizeOpenAccess, which supersedes MaizeOA, MaizeTest and
-  // MaizeTest100 (it holds every paper from those three, and more). Falls back
-  // to all corpora if none of the defaults exist on this server -- e.g. a
-  // server that has not indexed MaizeOpenAccess yet.
-  const DEFAULT_CORPORA = ["MaizeOpenAccess"];
-
+  // Default to all corpora (2026-12-04). Since the full-corpus ingest the
+  // corpora split papers by licence (MaizeOpenAccess / MaizeFreeToRead /
+  // MaizeLicensed), not by topic, so searching one of them by default hid
+  // most of the literature. Access is gated per paper (ACCESS below), so
+  // including the closed corpora exposes no more text.
   function applyCorpusDefaults() {
     const allBox = $("corpusAll");
     if (!allBox) return;
-    const items = Array.from(document.querySelectorAll(".corpus-item"));
-    const useAll = !items.some((cb) => DEFAULT_CORPORA.includes(cb.value));
-    allBox.checked = useAll;
-    items.forEach((cb) => {
-      cb.checked = useAll || DEFAULT_CORPORA.includes(cb.value);
-      cb.disabled = useAll;
+    allBox.checked = true;
+    document.querySelectorAll(".corpus-item").forEach((cb) => {
+      cb.checked = true;
+      cb.disabled = true;
     });
   }
 
