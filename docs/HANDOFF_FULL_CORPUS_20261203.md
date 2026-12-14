@@ -83,7 +83,11 @@ move is instant and needs no extra disk space. Step 9 deletes that folder once t
 | `open_access_manifest.tsv` | **overwritten** in step 2 |
 | `tmp/12index.lock` | **deleted** in step 5 |
 | `*.pre-20261022` folders from the October handoff | left alone; delete them in step 9 too |
-| `obofiles4production/`, `annotation_build/`, `italics/`, `postgres/`, `textpressoapi_data/` | **kept**; unchanged since October |
+| `obofiles4production/` | **kept**, then refreshed from git in step 2 (the files come from `$AGR/.data/obofiles4production/`) |
+| `postgres/` | **kept** if it exists. It holds `www-data.tar.gz`, the database backup restored at each container start. A server set up from scratch has none; step 7 creates what is needed |
+| `annotation_build/` | **kept**, then refreshed from git in step 2 (the files come from `$AGR/.data/annotation_build/`) |
+| `italics/` | **kept**, then refreshed from git in step 2 (the files come from `$AGR/.data/italics/`) |
+| `textpressoapi_data/` | **kept** |
 
 ```bash
 cd $AGR && docker compose down
@@ -107,6 +111,32 @@ If `$DATA/tpctools/` exists, it is a stale copy that cron runs; remove it (see t
 ```bash
 cd $AGR  && git status --short && git switch main && git pull     # 745c259 or later
 cd $IMPL && git status --short && git switch master && git pull   # 56ad9a3 or later
+
+# Ontology (OBO) files: in git under $AGR/.data/obofiles4production/. Copy them to $DATA
+# BEFORE starting the container, because the lexicons are built from them at start-up.
+ls $AGR/.data/obofiles4production                  # expect 12 .obo files (list below)
+sudo mkdir -p $DATA/obofiles4production
+sudo rsync -a $AGR/.data/obofiles4production/ $DATA/obofiles4production/
+comm -13 <(ls $AGR/.data/obofiles4production) <(ls $DATA/obofiles4production | grep '\.obo$')
+# expect: nothing. Any .obo listed here is extra; move it out (e.g. into $OLD)
+
+# Annotation build files: also in git, under $AGR/.data/annotation_build/.
+sudo mkdir -p $DATA/annotation_build
+sudo rsync -a $AGR/.data/annotation_build/ $DATA/annotation_build/
+ls -l $DATA/annotation_build/gene_variants.tsv $DATA/annotation_build/match_dictionary.csv.gz
+# expect: both present and not empty
+
+# Italics files: also in git, under $AGR/.data/italics/.
+sudo mkdir -p $DATA/italics
+sudo rsync -a $AGR/.data/italics/ $DATA/italics/
+ls -l $DATA/italics/english_gene_forms.json
+# expect: present and not empty
+
+# Open-access manifest: also in git. Without it the API serves EVERY paper in full.
+sudo rsync -a $AGR/.data/open_access_manifest.tsv $DATA/
+cmp $AGR/.data/open_access_manifest.tsv $DATA/open_access_manifest.tsv && echo same
+# expect: same
+
 cd $AGR && docker compose build textpresso
 docker compose up -d --force-recreate textpresso
 ```
@@ -123,11 +153,26 @@ docker compose up -d --force-recreate textpresso
     `touch $AGR/sasl_passwd`.
 
   Check both before building: `ls -l $AGR/.env $AGR/sasl_passwd`.
+- **OBO files.** The lexicon build reads every `.obo` in `$DATA/obofiles4production/`, so extra ones
+  (for example raw `go.obo`, `po.obo`, `to.obo` left from an old setup) add unwanted categories. Only the
+  12 files from git belong there: `chebi_annot`, `co_322_annot`, `eco_annot`, `go_annot`,
+  `ncbitaxon_annot`, `pato_annot`, `peco_annot`, `po_annot`, `pso_annot`, `so_annot`, `to_annot` and
+  `zmays_genes_20260708` (each `.obo`). If `$DATA` is `$AGR/.data`, they are already in place and the
+  `rsync` changes nothing.
+- **Annotation build files.** Two files in `$DATA/annotation_build/` are read at run time.
+  `gene_variants.tsv` gives the maize gene lexicon its case and `Zm` spellings (`ZmAbp1` for `abp1`). If
+  it is missing, the lexicon build still succeeds, but those spellings are not matched. The annotate server
+  reads `match_dictionary.csv.gz` for its "tier gate", which drops weak term matches from the API's
+  annotations. If the file is missing, the server logs `tier gate: off -- WARNING` and returns those
+  weak matches too.
+- **Italics files.** The annotate server also reads `italics/english_gene_forms.json`, the gene names
+  that are also English words. If it is missing, the log shows `english-word gene rule: off -- WARNING`.
+  As with the OBO files, if `$DATA` is `$AGR/.data`, the `rsync` for these folders changes nothing.
 - **Manifest.** `git pull` brings `.data/open_access_manifest.tsv` (3,824 open papers; everything else is
-  closed). If `$DATA` is not `$AGR/.data`, copy it over the old one:
-  `sudo cp $AGR/.data/open_access_manifest.tsv $DATA/`. Either way, confirm that the live copy is the new
-  one:
-  `cmp $AGR/.data/open_access_manifest.tsv $DATA/open_access_manifest.tsv && echo same`.
+  closed). The API and `/annotate` gate closed papers only if `$DATA/open_access_manifest.tsv` exists.
+  If it is missing, nothing fails and nothing warns: every paper, closed ones included, is served in
+  full. The `rsync` above puts it in place (or changes nothing if `$DATA` is `$AGR/.data`), and `cmp`
+  confirms the live copy is the new one.
 
 Wait for the lexicons, then check them:
 
@@ -137,6 +182,28 @@ docker exec $C psql -At -d www-data -c "select string_agg(list, ',' order by lis
 # expect: chebi_annot,co_322_annot,eco_annot,go_annot,ncbitaxon_annot,pato_annot,
 #         peco_annot,po_annot,pso_annot,so_annot,to_annot,zmays_genes_20260708
 ```
+
+If the result is empty or a list is missing, the OBO files were probably not in `$DATA` when the container
+started. Check them from inside the container:
+
+```bash
+docker exec $C ls /data/textpresso/obofiles4production /data/textpresso/annotation_build /data/textpresso/italics
+```
+
+If files are missing, copy them as above. Then rebuild the lexicons. The command below runs the same
+build the container runs at start-up. It is safe to repeat, because every lexicon table is dropped and
+re-created. It runs for a long time, so start it detached (`-d`), wait for it, and repeat the check:
+
+```bash
+docker exec -d $C /root/initialize.sh -l
+sleep 60   # give it time to start, or the wait below ends at once
+while docker exec $C bash -c "ps -eo args | grep -E 'tpso|generatelexicalvariations|CreateLexica' | grep -qv grep"; do sleep 60; done
+docker exec $C psql -At -d www-data -c "select string_agg(list, ',' order by list) from ontologymembers"
+# expect: the 12 lists above
+```
+
+Restart the annotate server afterwards (the second command in step 6). It reads
+`match_dictionary.csv.gz` and `english_gene_forms.json` only at start-up.
 
 ## 3. Unpack the batch tars
 
@@ -245,7 +312,29 @@ ls -l $DATA/luceneindex
 # expect: cc.cfg  counter.dat  db -> /data/textpresso/db  subindex_0/
 ```
 
-The `db` link is absolute and resolves inside the container.
+**Then build the index's database; the tar does not include it.** `luceneindex/db` is a link to
+`/data/textpresso/db`, which maps each indexed sentence to its paper and year. Every search reads it. The
+tar holds only the link, so on this machine it points nowhere until you build the database. `saveidstodb`
+builds it from the index alone, the same way `index` (`12index.sh`) does at the end of a build:
+
+```bash
+docker exec $C bash -c '
+  set -e
+  cd /data/textpresso
+  [ -e db ] && mv db db.bk.$(date +%Y%m%d)    # keep any older database aside
+  rm -f luceneindex/db                          # the link from the tar
+  mkdir luceneindex/db                          # saveidstodb does not create it
+  saveidstodb -i /data/textpresso/luceneindex   # writes into luceneindex/db/
+  chmod -R 777 luceneindex/db
+  mv luceneindex/db db
+  ln -s /data/textpresso/db luceneindex/db
+  ls -l luceneindex/db; ls -l db'
+# expect: luceneindex/db -> /data/textpresso/db, and db/ holding sent_map.db and doc_map.db
+```
+
+It reads every sentence in the index, so give it time. It reports errors (such as `DbException`) but
+exits 0 even when it fails, so check that both `.db` files exist and are not empty. Step 6 restarts the API, which then uses the new
+database. If you built the index here instead (below), `index` already did this; skip it.
 
 **Or build it here** (about 5 h on our machine) if you changed anything in `tpcas-2`:
 
@@ -255,9 +344,12 @@ docker exec $C bash -lc 'rm -f /data/textpresso/tmp/12index.lock; index -C /data
 
 ## 6. Restart the API and the annotate server
 
-Both read the manifest and the index only at start-up.
+Both read the manifest and the index only at start-up. Confirm the manifest is in place first (step 2):
 
 ```bash
+docker exec $C ls -l /data/textpresso/open_access_manifest.tsv
+# expect: present. If missing, copy it (step 2) before restarting
+
 docker exec $C bash -lc 'pkill -f textpressoapi; sleep 2; nohup textpressoapi -d /data/textpresso/textpressoapi_data/tokens.db >> /data/textpresso/textpressoapi_data/api.log 2>&1 &'
 docker exec $C bash -lc 'pkill -f cas_annotate_server.py; sleep 1; nohup python3 /usr/local/textpresso/cas_annotate/cas_annotate_server.py >> /data/textpresso/textpressoapi_data/cas_annotate.log 2>&1 &'
 ```
@@ -274,10 +366,32 @@ papers with a reuse licence.
 **Do not add MaizeFreeToRead or MaizeLicensed to the default row.** If you did, anonymous users would read
 their full text in `/tpc`.
 
+Nothing in the code fills this table. `/tpc` creates it empty the first time it needs it, and the
+`default` row must be entered by hand. It survives a new container only through the Postgres backup
+`$DATA/postgres/www-data.tar.gz`, which the start-up script restores if it exists. On a new server, or
+one without that backup, the table may not exist yet. Set the row either way; these commands are safe
+to run again:
+
 ```bash
+docker exec $C psql -d www-data -c "create table if not exists literaturepermissions (userid text, preference text)"
+docker exec $C psql -d www-data -c "delete from literaturepermissions where userid = 'default'"
+docker exec $C psql -d www-data -c "insert into literaturepermissions (userid, preference) values ('default', 'MaizeOpenAccess')"
 docker exec $C psql -At -d www-data -c "select preference from literaturepermissions where userid = 'default'"
-# expect: MaizeOpenAccess   (exactly; no MaizeFreeToRead, no MaizeLicensed)
+# expect: MaizeOpenAccess   (exactly one row; no MaizeFreeToRead, no MaizeLicensed)
 ```
+
+Save the backup so the next container start restores the row:
+
+```bash
+docker exec $C /root/initialize.sh -d
+docker exec $C ls -l /data/textpresso/postgres/www-data.tar.gz
+# expect: today's date
+```
+
+The other tables in `www-data` (`tpcuser`, `auth_*`, `literaturepreference`, `curationforms`, ...) are
+empty on a new install. That is normal. `stopwords` must have rows, and so must `ontologymembers` (the
+step 2 check). If `ontologymembers` is empty, the lexicon build has not finished or has failed. A missing
+or empty `obofiles4production/` is the usual cause.
 
 ## 8. Verify
 
