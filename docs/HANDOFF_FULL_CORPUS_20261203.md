@@ -56,11 +56,51 @@ The work needs about **125 GB free**, mostly the tars; see step 3.
 ```bash
 AGR=~/agr_textpresso                          # agr_textpresso clone
 IMPL=~/maizegdb_textpresso_implementation     # implementation repo
+ls -la $AGR/.env                              # expect: the file exists (see below if it does not)
 DATA=$(grep '^TEXTPRESSO_DATA_DIR=' $AGR/.env | cut -d= -f2)   # often $AGR/.data
 C=agr-textpresso-textpresso-1                 # container name (docker ps)
 TARS=/path/to/tars                            # where the Maize* files from Juno were copied (see top)
 STAMP=pre-20261203
+echo "DATA=[$DATA]"; ls -d "$DATA"
+# expect: a path between the brackets, and that folder listed. STOP here if the brackets are empty.
 ```
+
+**Check `$DATA` before going on.** Steps 1 and 2 move, create and copy folders under `$DATA`. If it is empty,
+they act on `/` instead: `sudo mv /tpcas-1 ...`, `sudo mkdir -p /{tpcas-1,...}` and so on. `$DATA` is empty
+when `$AGR/.env` is missing or its `TEXTPRESSO_DATA_DIR=` line is blank.
+
+`.env` is gitignored, so `git clone` and `git pull` never create it. `ls` does not show it (the name starts
+with a dot); use `ls -la`. A machine that has built the container before already has one. If yours does
+not, make it from the template:
+
+```bash
+cd $AGR
+cp .env_example .env
+sed -i "s|^TEXTPRESSO_DATA_DIR=.*|TEXTPRESSO_DATA_DIR=$AGR/.data|; s|^TPC_UI_PORT=.*|TPC_UI_PORT=8080|" .env
+grep -E '^(COMPOSE_PROJECT_NAME|TEXTPRESSO_DATA_DIR|TPC_UI_PORT|TPC_API_PORT)=' .env
+# expect: COMPOSE_PROJECT_NAME=agr-textpresso
+#         TEXTPRESSO_DATA_DIR=/home/<you>/agr_textpresso/.data   (the full path, not "~")
+#         TPC_UI_PORT=8080
+#         TPC_API_PORT=18080
+```
+
+Then set `DATA` again (the `DATA=` line above) and repeat the check.
+
+- Only these lines matter for this handoff. Leave the rest as in the template. The credential fields
+  (`API_URL`, `OKTA_*`, `AWS_*`, `SENDER_*`) stay blank, because nothing here downloads from the AGR API or
+  sends mail.
+- `TEXTPRESSO_DATA_DIR` is the host folder mounted at `/data/textpresso`. `$AGR/.data` is the usual choice.
+  If the data is already in another folder, put that path here instead.
+- `TPC_UI_PORT` is the host port for the web UI and the `/v1/textpresso/api` used in step 8. The template's
+  `80` usually clashes with something else on the host; we use `8080`. Any free port works.
+- `COMPOSE_PROJECT_NAME=agr-textpresso` makes the container name match `$C`. Keep it.
+- **Never use `.env_example` in place of `.env`** in the commands below. It holds only the template defaults,
+  not the values the container runs with.
+
+**If `.env` was missing while you ran steps 1 and 2:** they acted on `/`. Look for stray folders with
+`ls -d /tpcas-1 /tpcas-2 /raw_files /luceneindex /luceneindex_new /imports /obofiles4production /annotation_build /italics /open_access_manifest.tsv /old.$STAMP 2>/dev/null`.
+Delete each one only after confirming it is empty or a copy of something in git. Then redo steps 1 and 2
+with `$DATA` set.
 
 ## 1. Stop and move every old output out of the way
 
@@ -147,7 +187,8 @@ docker compose up -d --force-recreate textpresso
   `docker image ls` no longer shows it, rebuild it first from `libtpc/Dockerfile_18.04`.
 - **Gitignored files.** Everything else the build needs is in git. Two gitignored files are not, and the
   machine already has them from its first build; `git pull` leaves both alone:
-  - `$AGR/.env`, the container settings.
+  - `$AGR/.env`, the container settings. Without it `docker compose` cannot mount the data folder. Step 0
+    checks it and shows how to create it.
   - `$AGR/sasl_passwd`, an empty placeholder. The Dockerfile copies it, so the build fails if it is
     missing, but nothing uses it (no mail relay is set up). If it is missing, create it empty:
     `touch $AGR/sasl_passwd`.
