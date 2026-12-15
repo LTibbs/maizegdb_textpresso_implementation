@@ -1,13 +1,23 @@
 # Handoff: Textpresso access gating on alpha.maizegdb.org
 
-*For Carson's Claude. Written 2026-12-02 by Laura Tibbs-Cortes (with Claude); rewritten 2026-12-04.
-Paste this whole file as the task.*
+*For Carson's Claude. Written 2026-12-02 by Laura Tibbs-Cortes (with Claude); rewritten 2026-12-04;
+updated 2026-12-15, after the gated server went live. Paste this whole file as the task.*
 
 ## The task
 
 alpha.maizegdb.org shows Textpresso text from papers whose licences do not let us republish it. Before
 launch, every paper without a reuse licence must show **at most its abstract plus one excerpt of no more
 than 200 characters from the main text**. Papers with a reuse licence keep everything they show now.
+
+**Scope: public access only.** There is no login and no signed-in tier yet; do not build or plan one.
+Every visitor, and every request alpha makes for them, is public. Your job is that everything alpha shows
+publicly is within these limits.
+
+**No way into the old GUI.** The old Textpresso GUI at `https://textpresso.maizegdb.org/tpc` cannot gate
+per paper and shows closed papers in full. A user of alpha must never be sent to it, by a link, redirect,
+iframe or embedded page, from pages, the API or the MCP server. The one allowed use of `/tpc` is figure
+images of `open` papers under `/tpc/images/` (step 3). Data comes only from the two endpoints in step 1.
+Step 3 lists the links to remove.
 
 **The gating is already written and on GitHub. Your job is to make alpha use it, not to write new
 gating.** It lives in two places:
@@ -22,12 +32,17 @@ gating.** It lives in two places:
    - Which papers are open comes from `.data/open_access_manifest.tsv` in that repo (3,824 open
      papers; everything else is closed by default).
 
-   Checked on our build (2026-12-04), anonymous requests:
+   Checked on textpresso.maizegdb.org (2026-12-15), anonymous requests:
 
    | paper | `/annotate` | search |
    |---|---|---|
    | `10.1111_tpj.15988` (closed) | 562 sentences, 0 with text, 1,308 annotations, `access_limited` | 1 snippet, 200 bytes or less |
    | `10.1002_advs.202412423` (open) | 825 sentences, all with text | every matching sentence |
+
+   The server's one snippet is the **first** matching body sentence in document order, not the best one,
+   so it can be a "Beginning of Article" line or a copyright header (for `ligule`,
+   `10.1093_genetics_144.4.1871` gives "...by the Genetics Society of America ..."). That is accepted.
+   Do not fetch with a key to choose a better one.
 
 2. **The reference GUI**, https://github.com/LTibbs/maizegdb_textpresso_implementation (branch
    `master`, not `main`), `textpresso_gui/`. It shows how a page should present a limited paper, and it
@@ -37,7 +52,9 @@ gating.** It lives in two places:
      file itself, because importing it through the `textpresso_classifiers` package pulls in the
      classifier's dependencies (numpy, scikit-learn);
    - `textpresso_gui/backend/main.py`: `_limited_snippets()` (choosing the one excerpt) and
-     `_top_sentences()` (ranking, so the excerpt is not a copyright header);
+     `_top_sentences()` (ranking, so the excerpt is not a copyright header). The reference GUI calls the
+     server **with** an API key and applies these limits itself. alpha must not: it calls without a key
+     (step 1). Use these functions only on a path that does not go through the server;
    - the per-paper access tables, `sorghumbase_textpresso_implementation/metadata/*_access.csv`.
 
 The rule and its legal basis are in `docs/ACCESS_POLICY.md` in the second repo. Read it, but do not
@@ -90,6 +107,8 @@ Find every place the MaizeGDB website, API and MCP server get Textpresso data. T
 the search behind `/data_center/reference?mode=textpresso`, and the MCP tools
 `maizegdb_textpresso_search` and `maizegdb_textpresso_annotations`. For each one:
 
+- **Use only the two gated endpoints:** `https://textpresso.maizegdb.org/v1/textpresso/api/...`
+  (search) and `https://textpresso.maizegdb.org/v1/textpresso/annotate`. Never the `/tpc` GUI.
 - **Call textpresso.maizegdb.org without an API key or superuser token.** A key turns the trimming off.
   If the backend has one configured, remove it from these calls. A key must never reach the browser.
 - **Pass the server's trimming through.** Don't refetch, re-expand or merge around it. Keep
@@ -105,11 +124,25 @@ you can't remove, a saved copy of the data) must apply the same limit with the r
 levels from the access tables via `access_level()`, never from `oa_status` alone or from the corpus
 name. Do not write new gating logic.
 
-**Timing.** The server gate works only once John has deployed. Before you launch alpha's Textpresso pages,
-confirm it with an anonymous request:
-`GET https://textpresso.maizegdb.org/v1/textpresso/annotate?identifier=MaizeFreeToRead/10.1111_tpj.15988/10.1111_tpj.15988.tpcas`
-must return `"access_limited": true` and only empty sentence `text`. If it doesn't, don't launch those
-pages yet.
+**Timing.** John's deploy is live, and both gates were confirmed on 2026-12-15. Still check both
+before you launch alpha's Textpresso pages, and again after any server restart. They are separate
+processes: on 2026-12-15 `/annotate` was gated while search still returned full text, until the search
+API was restarted. Run anonymously:
+
+```bash
+curl -s -G https://textpresso.maizegdb.org/v1/textpresso/annotate \
+  --data-urlencode "identifier=MaizeFreeToRead/10.1111_tpj.15988/10.1111_tpj.15988.tpcas" \
+  | jq '{access_limited, with_text: ([.sentences[] | select(.text != "")] | length)}'
+# expect: access_limited true, with_text 0
+
+curl -s -X POST https://textpresso.maizegdb.org/v1/textpresso/api/search_documents \
+  -H 'Content-Type: application/json' \
+  -d '{"query":{"type":"sentence","keywords":"ligule","accession":"10.1111_tpj.15988","corpora":["MaizeOpenAccess","MaizeFreeToRead","MaizeLicensed"]},"count":1,"include_match_sentences":true}' \
+  | jq '.[0] | {open_access, access_limited, n: (.matched_sentences | length)}'
+# expect: open_access false, access_limited true, n 1
+```
+
+If either fails, don't launch those pages; tell Laura and John.
 
 ## 2. Render limited papers like the reference GUI
 
@@ -135,25 +168,38 @@ place.
 The full-text viewer, if alpha has one, is for `open` papers only. A CC BY-ND paper can be "open access"
 and still be limited (`no_derivatives`).
 
-Do not add a login bypass yet. For now every public request gets the limited view.
+There is no login (see "Scope" above): every request gets the limited view, with no bypass, key or
+"signed-in" variant.
 
-## 3. Replace links to the old GUI
+## 3. Remove every way into the old GUI
 
-Change the "open MaizeGDB Textpresso" link on each reference page to
-`https://alpha.maizegdb.org/data_center/reference?mode=textpresso`. Also change the `textpresso.web`,
-`links.textpresso` and `provenance.web` fields in the API JSON, which point to
-`https://textpresso.maizegdb.org/tpc/`. The old GUI cannot gate per paper and is being taken out of
-public view.
+No user of alpha may be sent to the GUI at `https://textpresso.maizegdb.org/tpc`. Its search returns
+closed papers in full to anyone, and it is being taken out of public view.
+
+- Change the "open MaizeGDB Textpresso" link on each reference page to
+  `https://alpha.maizegdb.org/data_center/reference?mode=textpresso`.
+- Change the `textpresso.web`, `links.textpresso` and `provenance.web` fields in the API JSON, which
+  point to `https://textpresso.maizegdb.org/tpc/`, to the same alpha URL. The MCP tools return these
+  fields too.
+- Search the whole codebase, config, templates and page text for `/tpc` and `textpresso.maizegdb.org`.
+  Each hit must be one of the two gated endpoints from step 1, or an `open` paper's figure image (below).
+  Remove every other hit, including those in help and About text, tooltips, redirects and iframes.
+- **Figure images are allowed, for `open` papers only.** Like the reference GUI (`_LIVE_IMAGES_BASE` in
+  `textpresso_gui/backend/main.py`), alpha may load figures from
+  `https://textpresso.maizegdb.org/tpc/images/<corpus>/<acc>/images/<file>`. Request or link them only
+  for papers whose level is `open`, never for a limited paper (step 2).
 
 ## 4. Then bring alpha up to date with the reference GUI
 
 alpha's Textpresso pages were modelled on an earlier version of `textpresso_gui/`. Compare alpha with
 the GUI as it is now (`git log -- textpresso_gui` lists the changes) and port what is missing, reusing
 the repo's modules rather than re-implementing them. That includes page text: copy the About tab and the
-Keywords help as they are now. Where the GUI and this handoff disagree, this handoff wins.
+Keywords help as they are now. Where the GUI and this handoff disagree, this handoff wins. In particular,
+the GUI calls the server with an API key; alpha does not.
 
 The corpora changed on 2026-12-03: one 3,299-paper `MaizeOpenAccess` corpus became three, with 12,991
-papers in all. They reach textpresso.maizegdb.org with John's deploy:
+papers in all. All three are live on textpresso.maizegdb.org; the counts below were checked there on
+2026-12-15:
 
 | corpus | papers | contents |
 |---|---|---|
@@ -179,6 +225,10 @@ Run these anonymously (a private browser window, no API key), by hand or as auto
 | `10.1002_advs.202412423` | `open` | unchanged |
 
 - [ ] The backend's Textpresso calls carry no API key or token (check the code and config).
+- [ ] No page, API response or MCP response links or redirects to the `/tpc` GUI. Check the code with
+      grep, and the live responses for the test papers below. The only `/tpc` URLs left are
+      `/tpc/images/...` figures of `open` papers; the limited test papers show none.
+- [ ] Nothing offers a login, sign-in or "full text for members" option.
 - [ ] `/annotations/10.1111_tpj.15988` has no non-empty sentence `text`; genes and terms are still listed.
 - [ ] `/sentences/10.1111_tpj.15988?q=ligule` returns the abstract plus at most one other string of 200
       characters or fewer (not counting `...`).
@@ -192,8 +242,8 @@ Run these anonymously (a private browser window, no API key), by hand or as auto
       every row has a DOI link.
 - [ ] The same checks through the MCP tools (`max_sentences` must not raise the limit).
 - [ ] Caches cleared, then the checks repeated.
-- [ ] The DOI link for reference 134624 opens `https://doi.org/10.1093/genetics/144.4.1871`, and no
-      `ligule` excerpt is a "Beginning of Article" or copyright header.
+- [ ] The DOI link for reference 134624 opens `https://doi.org/10.1093/genetics/144.4.1871`. Its
+      `ligule` excerpt may be a copyright header; that comes from the server and is accepted (step 1).
 
 ## Context
 
