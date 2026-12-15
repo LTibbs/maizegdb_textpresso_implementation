@@ -149,7 +149,7 @@ If `$DATA/tpctools/` exists, it is a stale copy that cron runs; remove it (see t
 ## 2. Update both repos and rebuild the image
 
 ```bash
-cd $AGR  && git status --short && git switch main && git pull     # 745c259 or later
+cd $AGR  && git status --short && git switch main && git pull     # 6dc24a0 or later (the /tpc fix, step 7)
 cd $IMPL && git status --short && git switch master && git pull   # 56ad9a3 or later
 
 # Ontology (OBO) files: in git under $AGR/.data/obofiles4production/. Copy them to $DATA
@@ -404,8 +404,16 @@ The old GUI (`/tpc`) grants whole corpora through `literaturepermissions`. It **
 That is why the corpora are split: the public default offers **MaizeOpenAccess only**, which now holds only
 papers with a reuse licence.
 
+**This needs `agr_textpresso` `6dc24a0` or later in the image.** Before that commit, `/tpc` search skipped
+`literaturepermissions` entirely. The table changed only what the Customization page offered, so every
+visitor's search covered every corpus. Logged out, `/tpc` returned closed MaizeFreeToRead and MaizeLicensed
+papers in full (found 2026-12-15). An image built from an older commit leaks, whatever the table says. If
+the image predates `6dc24a0`, pull, then rebuild and recreate the container (step 2) before relying on
+this step. Only the textpresso image needs it, not the data.
+
 **Do not add MaizeFreeToRead or MaizeLicensed to the default row.** If you did, anonymous users would read
-their full text in `/tpc`.
+their full text in `/tpc`. The row also decides what a logged-in user may search, beyond their own row,
+so keep it to open corpora.
 
 Nothing in the code fills this table. `/tpc` creates it empty the first time it needs it, and the
 `default` row must be entered by hand. It survives a new container only through the Postgres backup
@@ -450,7 +458,9 @@ done
 - [ ] Abstract scope: `drought` finds about 767 papers, including `10.1016_j.stress.2025.101153` (an
       abstract added on Dec 3).
 - [ ] `10.1534_genetics.119.302892` shows year 2020.
-- [ ] Logged out, `/tpc` offers MaizeOpenAccess only.
+- [ ] Logged out (a private browser window), `/tpc` searches MaizeOpenAccess only. A search for
+      `dicentric centromere inactivation` must **not** list `10.1073_pnas.0509650103` (Han et al. 2006, a
+      closed MaizeFreeToRead paper). Before `6dc24a0` it was the third result.
 - [ ] A gene spelled with the Zm prefix (`ZmAbp1`) finds abp1 papers.
 - [ ] A closed paper (e.g. `10.1073_pnas.0509650103`) returns the abstract and one snippet of 200 characters
       or less.
