@@ -252,9 +252,20 @@
     return `onto-${String(ontology || "other").toLowerCase().replace(/[^a-z_]/g, "")}`;
   }
 
+  // How many suggestions to ask for. The dropdown scrolls; the service caps
+  // a plain lookup at 100. "stress" has well over 100 matches, and the
+  // abiotic stress terms come 14th to 19th, so 8 hid them.
+  const CATEGORY_SUGGESTION_LIMIT = 100;
+
+  // {matches, truncated}: truncated means the service had more than were sent.
+  async function fetchCategoryLookup(q) {
+    const params = new URLSearchParams({ q, limit: CATEGORY_SUGGESTION_LIMIT });
+    const data = await fetchJSON(`${API_BASE}/api/category_search?${params}`);
+    return { matches: data.matches || [], truncated: Boolean(data.truncated) };
+  }
+
   async function fetchCategoryMatches(q) {
-    const data = await fetchJSON(`${API_BASE}/api/category_search?${new URLSearchParams({ q, limit: 8 })}`);
-    return data.matches || [];
+    return (await fetchCategoryLookup(q)).matches;
   }
 
   function showCategoryNote(message) {
@@ -273,10 +284,10 @@
     const seq = ++lookupSeq;
     if (q.length < 2) { closeDropdown(); return; }
     try {
-      const matches = await fetchCategoryMatches(q);
+      const { matches, truncated } = await fetchCategoryLookup(q);
       if (seq !== lookupSeq) return;
       showCategoryNote(null);
-      renderCategoryMatches(matches);
+      renderCategoryMatches(matches, truncated);
     } catch (e) {
       if (seq !== lookupSeq) return;
       closeDropdown();
@@ -284,7 +295,7 @@
     }
   }
 
-  function renderCategoryMatches(matches) {
+  function renderCategoryMatches(matches, truncated = false) {
     const chosen = new Set(selectedCategories.map((m) => m.category));
     categoryMatches = matches.filter((m) => !chosen.has(m.category));
     activeMatch = categoryMatches.length ? 0 : -1;
@@ -307,6 +318,14 @@
       row.addEventListener("mousemove", () => highlightMatch(i));
       els.categoryResults.appendChild(row);
     });
+    if (truncated && categoryMatches.length) {
+      // Not an option: no role, no mouse handlers, skipped by the arrow keys,
+      // which walk the .category-match rows only.
+      const more = document.createElement("div");
+      more.className = "category-more";
+      more.textContent = "More matches \u2014 type more to narrow the list.";
+      els.categoryResults.appendChild(more);
+    }
     els.categoryResults.hidden = false;
     els.categoryQuery.setAttribute("aria-expanded", "true");
     highlightMatch(activeMatch);
